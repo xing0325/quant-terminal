@@ -1,0 +1,15 @@
+.env
+.venv/
+sdk/
+data/
+design_showcase/
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+text.txt
+dlwork.txt
+*.pdf

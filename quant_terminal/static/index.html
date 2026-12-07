@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>iFinD Supercharts · 量化超级终端</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/indicators.js" defer></script>
+  <script src="/static/charts_ui.js" defer></script>
+  <script src="/static/superchart.js" defer></script>
+  <script src="/static/views_hub.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body class="tv-dark">
+  <!-- 1. TOP BROWSER-STYLE TAB CHROME (像是浏览器一样的标签页) -->
+  <header id="top-chrome" class="top-chrome">
+    <div class="popover-anchor">
+      <button id="btn-app-menu" class="chrome-icon-btn" title="终端主菜单">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+          <rect x="2.5" y="3.5" width="15" height="13" rx="2"/>
+          <path d="M2.5 7.5h15"/>
+        </svg>
+        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4.5l3 3 3-3"/></svg>
+      </button>
+      <div id="app-menu-pop" class="tv-popover hidden" style="left:6px;top:34px;width:230px;">
+        <button class="pop-item" data-menu="new_chart"><span>📈 新建超级图表标签</span><kbd>Ctrl+T</kbd></button>
+        <button class="pop-item" data-menu="new_hub"><span>🧭 打开新标签页导航</span></button>
+        <div class="pop-sep"></div>
+        <button class="pop-item" data-menu="open_screener"><span>🎯 股票筛选器 (5,583只)</span></button>
+        <button class="pop-item" data-menu="open_calendar"><span>📅 大事件与 IPO 日历</span></button>
+        <button class="pop-item" data-menu="open_financials"><span>📊 当前标的财务指标</span></button>
+        <div class="pop-sep"></div>
+        <button class="pop-item" data-menu="toggle_polarity"><span id="menu-polarity-lbl">🎨 切换涨跌配色</span></button>
+        <button class="pop-item" data-menu="ai_config"><span>✨ ChatGPT 共享号池管理</span></button>
+      </div>
+    </div>
+
+    <div id="browser-tabs" class="browser-tabs" role="tablist"></div>
+
+    <button id="btn-new-tab" class="tab-plus-btn" title="打开新标签页 (+)">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3v10M3 8h10"/></svg>
+    </button>
+
+    <div class="chrome-spacer"></div>
+
+    <div class="chrome-right">
+      <div id="feed-pill" class="feed-pill" title="同花顺 iFinD 引擎状态">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="feed-mode-lbl">INIT</span>
+        <span id="market-clock" class="num">--:--:--</span>
+      </div>
+
+      <button id="btn-global-search" class="chrome-chip" title="全局搜索股票/指数/ETF (快捷键 /)">
+        <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="5.2"/><path d="M12 12l4 4"/></svg>
+        <span>搜索</span>
+        <kbd>/</kbd>
+      </button>
+
+      <button id="btn-polarity" class="chrome-chip" title="切换 A股红涨绿跌 / 国际绿涨红跌">红涨绿跌</button>
+
+      <div class="popover-anchor">
+        <button id="btn-sound" class="chrome-icon-btn" title="提醒音效设置">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8v4h3.5L11 15.5v-11L6.5 8H3z"/><path d="M14 7.5a3.5 3.5 0 010 5"/><path d="M16.3 5.3a6.5 6.5 0 010 9.4"/></svg>
+        </button>
+        <div id="sound-popover" class="tv-popover hidden" style="right:0;top:34px;width:240px;padding:10px 12px;">
+          <div class="pop-hdr-row">
+            <span>警报提示音</span>
+            <label class="tv-switch"><input id="sound-enable-chk" type="checkbox" checked /><span>开启</span></label>
+          </div>
+          <div id="sound-pack-list" class="sound-pack-list"></div>
+          <div class="pop-hdr-row" style="margin-top:8px;">
+            <span class="muted" style="font-size:11.5px;">音量</span>
+            <input id="sound-vol-range" type="range" min="10" max="100" value="65" style="width:120px;" />
+            <span id="sound-vol-val" class="num" style="font-size:11.5px;">65%</span>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-ai-cfg" class="chrome-chip ai-pool-chip" title="ChatGPT OAuth 多人共享订阅号池与模型路由管理">
+        <span id="ai-pool-dot" class="pool-mini-dot"></span>
+        <span>✨ GPT 号池</span>
+        <span id="ai-pool-badge" class="pool-mini-cnt num">配置</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 2. MAIN WORKSPACE: LEFT/CENTER STAGE + PERSISTENT RIGHT WATCHLIST & INSPECTOR -->
+  <div id="workspace-body" class="workspace-body">
+    <!-- LEFT / CENTER STAGE -->
+    <main id="stage-left" class="stage-left">
+      <!-- A. SUPERCHARTS VIEW -->
+      <section id="view-superchart" class="stage-view active">
+        <!-- Superchart Top Toolbar (Exact replica of 043006.png) -->
+        <div class="sc-toolbar">
+          <button id="sc-symbol-btn" class="sc-sym-pill" title="切换股票代码 (快捷键 /)">
+            <span id="sc-sym-badge" class="sym-avatar">同</span>
+            <span id="sc-sym-code" class="sc-sym-code num">300033.SZ</span>
+            <span id="sc-sym-name" class="sc-sym-name">同花顺</span>
+          </button>
+
+          <button id="sc-compare-btn" class="sc-tool-btn icon-only" title="叠加对比标的 (如沪深300)">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v7M6.5 10h7"/></svg>
+          </button>
+
+          <span class="sc-divider"></span>
+
+          <div id="sc-tf-group" class="sc-tf-group">
+            <button class="sc-tf-btn" data-tf="1m" title="分时 / 1分">分时</button>
+            <button class="sc-tf-btn" data-tf="5m">5分</button>
+            <button class="sc-tf-btn" data-tf="15m">15分</button>
+            <button class="sc-tf-btn" data-tf="30m">30分</button>
+            <button class="sc-tf-btn" data-tf="60m">1小时</button>
+            <button class="sc-tf-btn active" data-tf="D">日</button>
+            <button class="sc-tf-btn" data-tf="W">周</button>
+            <button class="sc-tf-btn" data-tf="M">月</button>
+          </div>
+
+          <span class="sc-divider"></span>
+
+          <!-- K-Line Skin & Candle Type Switcher (k线换皮肤) -->
+          <div class="popover-anchor">
+            <button id="sc-skin-btn" class="sc-tool-btn" title="K线样式与换皮肤">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M6 3v14M4 6.5h4v7H4zM14 4v12M12 7.5h4v5h-4z"/>
+              </svg>
+              <span id="sc-skin-lbl">换肤</span>
+              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+            </button>
+            <div id="sc-skin-pop" class="tv-popover hidden" style="left:0;top:36px;width:270px;">
+              <div class="pop-section-lbl">K 线形态</div>
+              <div id="chart-type-list" class="pop-grid-2">
+                <button class="pop-chip active" data-ctype="candles">实心蜡烛</button>
+                <button class="pop-chip" data-ctype="hollow">空心蜡烛</button>
+                <button class="pop-chip" data-ctype="bars">美国线 OHLC</button>
+                <button class="pop-chip" data-ctype="heikin">平均K线 HA</button>
+                <button class="pop-chip" data-ctype="area">渐变面积图</button>
+                <button class="pop-chip" data-ctype="line">收盘折线图</button>
+              </div>
+              <div class="pop-sep"></div>
+              <div class="pop-section-lbl">K 线主题皮肤 (一键换肤)</div>
+              <div id="chart-skin-list" class="skin-list"></div>
+            </div>
+          </div>
+
+          <!-- Indicators Menu -->
+          <div class="popover-anchor">
+            <button id="sc-ind-btn" class="sc-tool-btn" title="技术指标与副图">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 14l4-5 3.5 3 6.5-8"/><path d="M3 17h14"/></svg>
+              <span>指标</span>
+              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+            </button>
+            <div id="sc-ind-pop" class="tv-popover hidden" style="left:0;top:36px;width:260px;">
+              <div class="pop-section-lbl">主图叠加指标</div>
+              <label class="pop-check"><input type="checkbox" data-ind="ma5" checked /><span>MA5 攻击线 (金色)</span></label>
+              <label class="pop-check"><input type="checkbox" data-ind="ma10" checked /><span>MA10 操盘线</span></label>
+              <label class="pop-check"><input type="checkbox" data-ind="ma20" checked /><span>MA20 生命线</span></label>
+              <label class="pop-check"><input type="checkbox" data-ind="ma60" /><span>MA60 决策线</span></label>
+              <label class="pop-check"><input type="checkbox" data-ind="boll" checked /><span>BOLL 布林带 (20, 2)</span></label>
+              <div class="pop-sep"></div>
+              <div class="pop-section-lbl">副图指标面板</div>
+              <label class="pop-check"><input type="checkbox" data-ind="vol" checked /><span>成交量 VOL + MA5</span></label>
+              <label class="pop-check"><input type="checkbox" data-ind="macd" /><span>MACD (12, 26, 9)</span></label>
+              <label class="pop-check"><input type="checkbox" data-ind="rsi" /><span>RSI 强弱指标 (14)</span></label>
+              <div class="pop-sep"></div>
+              <button id="btn-open-tv-tech" class="pop-item"><span>🧭 打开 26 项技术指标仪表盘 →</span></button>
+            </div>
+          </div>
+
+          <button id="sc-fin-btn" class="sc-tool-btn" title="打开当前个股完整财务指标 (概览/报表/统计/股息/收益/细分)">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 16V9m4 7V5m4 11v-6m4 6V7"/></svg>
+            <span>财务</span>
+          </button>
+
+          <span class="sc-divider"></span>
+
+          <!-- Alerts & Bar Replay (警报与回放) -->
+          <button id="sc-alert-btn" class="sc-tool-btn" title="新建价格/均线/指标条件警报 (Alt+A)">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10.5" r="6.5"/><path d="M10 7v3.8l2.5 1.5M5 3.5L2.8 5.5M15 3.5l2.2 2"/></svg>
+            <span>警报</span>
+          </button>
+
+          <button id="sc-replay-btn" class="sc-tool-btn" title="进入/控制 K线剪断回放与逐笔快照回放">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 5L4.5 10 10 15V5zM16 5l-5.5 5 5.5 5V5z"/></svg>
+            <span>回放</span>
+          </button>
+
+          <div class="sc-spacer"></div>
+
+          <!-- Quick AI Segment Shortcut Button -->
+          <button id="sc-ask-ai-btn" class="sc-ai-pill" title="激活框选K线问AI (或直接按住 Shift 在图表拖动框选任意K线段落)">
+            <span>✨ 框选K线问AI</span>
+          </button>
+
+          <span class="sc-divider"></span>
+
+          <!-- Built-in GPT Recommended Layouts Switcher (布局切换放这里) -->
+          <div class="popover-anchor">
+            <button id="sc-layout-btn" class="sc-layout-pill" title="切换内置看盘与投研布局">
+              <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="14" height="13" rx="2"/><path d="M9 2.5v13M2 9h14"/></svg>
+              <span id="sc-layout-lbl">单图标准</span>
+              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+            </button>
+            <div id="sc-layout-pop" class="tv-popover hidden" style="right:0;top:36px;width:330px;">
+              <div class="pop-section-lbl">内置专业投研布局 (一键切换)</div>
+              <div id="layout-preset-list" class="layout-preset-list"></div>
+            </div>
+          </div>
+
+          <button id="sc-shot-btn" class="sc-tool-btn icon-only" title="保存当前K线图表快照图片">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6.5h2.5L7 4.5h6l1.5 2H17a1 1 0 011 1v8a1 1 0 01-1 1H3a1 1 0 01-1-1v-8a1 1 0 011-1z"/><circle cx="10" cy="11" r="2.8"/></svg>
+          </button>
+          <button id="sc-fs-btn" class="sc-tool-btn icon-only" title="全屏模式">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg>
+          </button>
+        </div>
+
+        <!-- Superchart Middle: Left Simplified Drawing Rail + Multi-Layout Host -->
+        <div class="sc-middle">
+          <!-- Left Drawing Rail (初期画图可以精简收束 + 重要功能：选中k线段落问ai) -->
+          <aside id="sc-draw-rail" class="sc-draw-rail" aria-label="画图与AI框选工具">
+            <button class="draw-btn active" data-tool="crosshair" title="十字光标与平移缩放 (Esc)">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2v16M2 10h16"/><circle cx="10" cy="10" r="2"/></svg>
+            </button>
+
+            <button class="draw-btn ai-highlight" data-tool="segment_ai" title="重要功能：拖动框选任意K线段落直接问 AI (也可按住 Shift 拖动)">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M3 4v12M17 4v12" stroke-dasharray="2 2"/>
+                <path d="M10 5.5l1.4 3.1 3.1 1.4-3.1 1.4-1.4 3.1-1.4-3.1-3.1-1.4 3.1-1.4L10 5.5z"/>
+              </svg>
+            </button>
+
+            <span class="rail-sep"></span>
+
+            <button class="draw-btn" data-tool="trendline" title="趋势线 (点击起点与终点)">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 15L16 5"/><circle cx="4" cy="15" r="1.8"/><circle cx="16" cy="5" r="1.8"/></svg>
+            </button>
+
+            <button class="draw-btn" data-tool="hline" title="水平支撑/压力价位线 (单击放置)">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 10h15"/><circle cx="10" cy="10" r="2"/></svg>
+            </button>
+
+            <button class="draw-btn" data-tool="rect" title="箱体/中枢矩形标注 (拖动绘制)">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5.5" width="13" height="9" rx="1"/></svg>
+            </button>
+
+            <button class="draw-btn" data-tool="measure" title="区间涨跌与量能测量尺 (拖动测量)">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="7" width="14" height="6" rx="1" transform="rotate(-30 10 10)"/><path d="M7 9l1 1.7M10 7.3l1 1.7M13 5.6l1 1.7"/></svg>
+            </button>
+
+            <button class="draw-btn" data-tool="replay_cut" title="K线剪断回放：点击图上任意K线从该日开始逐根回放">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3v14" stroke-dasharray="2.5 2"/><path d="M4 7l4 3-4 3V7z"/><path d="M13 10h4"/></svg>
+            </button>
+
+            <div class="rail-spacer"></div>
+
+            <button id="btn-clear-drawings" class="draw-btn" title="清除当前标的画线标注">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h12M8 6V4h4v2m-6 0l.8 10h6.4L14 6"/></svg>
+            </button>
+          </aside>
+
+          <!-- Dynamic Multi-Layout Canvas Container -->
+          <div id="sc-layout-host" class="sc-layout-host"></div>
+        </div>
+
+        <!-- Superchart Bottom Range & Replay Control Bar -->
+        <footer class="sc-bottom-bar">
+          <div id="sc-range-btns" class="sc-range-btns">
+            <button class="range-btn" data-range="5D">5天</button>
+            <button class="range-btn" data-range="1M">1个月</button>
+            <button class="range-btn" data-range="3M">3个月</button>
+            <button class="range-btn" data-range="6M">6个月</button>
+            <button class="range-btn" data-range="YTD">YTD</button>
+            <button class="range-btn" data-range="1Y">1年</button>
+            <button class="range-btn" data-range="5Y">5年</button>
+            <button class="range-btn" data-range="ALL">全部</button>
+          </div>
+
+          <!-- Replay Controls Strip (Active in Tick Replay or Bar-Cut Replay) -->
+          <div id="sc-replay-strip" class="sc-replay-strip hidden">
+            <span id="rp-mode-tag" class="rp-tag">回放</span>
+            <button id="rp-play-btn" class="rp-ctrl-btn primary">⏸ 暂停</button>
+            <button id="rp-step-btn" class="rp-ctrl-btn" title="单步前进一根K线">▶| 步进</button>
+            <div class="rp-speed-group">
+              <button class="rp-spd" data-spd="1">1x</button>
+              <button class="rp-spd" data-spd="5">5x</button>
+              <button class="rp-spd active" data-spd="10">10x</button>
+              <button class="rp-spd" data-spd="30">30x</button>
+              <button class="rp-spd" data-spd="60">60x</button>
+              <button class="rp-spd" data-spd="0">MAX</button>
+            </div>
+            <div class="rp-seek-group" id="rp-intraday-seeks">
+              <button class="rp-seek" data-seek="09:30:00">09:30</button>
+              <button class="rp-seek" data-seek="10:30:00">10:30</button>
+              <button class="rp-seek" data-seek="13:00:00">13:00</button>
+              <button class="rp-seek" data-seek="14:30:00">14:30</button>
+            </div>
+            <div class="rp-track-wrap">
+              <div class="rp-track"><div id="rp-fill" class="rp-fill"></div></div>
+              <span id="rp-pct" class="num">0%</span>
+            </div>
+            <button id="rp-exit-bar-btn" class="rp-ctrl-btn hidden" title="退出K线剪断回放回到最新">✕ 退出剪断</button>
+          </div>
+
+          <div class="sc-spacer"></div>
+
+          <div class="sc-scale-controls">
+            <span id="sc-utc-clock" class="num muted">--:--:-- UTC+8</span>
+            <button id="sc-scale-pct" class="scale-btn" title="百分比坐标轴">%</button>
+            <button id="sc-scale-log" class="scale-btn" title="对数坐标轴">log</button>
+            <button id="sc-scale-auto" class="scale-btn active" title="自动缩放价格轴">自动</button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- B. HUB & FULL-PAGE SUB-VIEWS (新标签页 / 财务指标 / 筛选器 / 热图 / 日历 / 季节性 / 技术指标 / 期权 / 债券 / 新闻流 / 投资组合 / 收益率曲线) -->
+      <section id="view-hub-host" class="stage-view"></section>
+    </main>
+
+    <!-- VERTICAL RESIZER -->
+    <div id="sidebar-v-resizer" class="v-resizer" title="拖动调整右侧常驻栏宽度"></div>
+
+    <!-- PERSISTENT RIGHT SIDEBAR: WATCHLIST (TOP) + STOCK DETAILS / INSPECTOR (BOTTOM) -->
+    <aside id="right-sidebar" class="right-sidebar">
+      <!-- Top Half: Persistent Watchlist (切换不同页面 watchlist自选表一直常驻) -->
+      <section id="wl-section" class="wl-section">
+        <header class="wl-header">
+          <div class="wl-title-wrap">
+            <span class="wl-title">Watchlist · 自选</span>
+            <span id="wl-count-badge" class="wl-count num">24</span>
+          </div>
+          <div class="wl-actions">
+            <button id="btn-wl-add" class="wl-icon-btn" title="添加标的到自选表 (+)">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 2.5v11M2.5 8h11"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="wl-col-hdr">
+          <span>商品</span>
+          <span class="num">最新价</span>
+          <span class="num">涨跌</span>
+          <span class="num">涨跌%</span>
+        </div>
+
+        <div id="wl-scroll" class="wl-scroll"></div>
+      </section>
+
+      <!-- Horizontal Resizer between Watchlist and Details -->
+      <div id="wl-h-resizer" class="h-resizer" title="拖动调整自选表与下方详情比例"></div>
+
+      <!-- Bottom Half: Multi-Panel Inspector (Default: Full Stock Details matching 044323..044401) -->
+      <section id="inspector-section" class="inspector-section">
+        <!-- Panel 1: Stock Details (默认展示) -->
+        <div id="insp-details" class="insp-pane active"></div>
+
+        <!-- Panel 2: AI Assistant & K-Line Segment Chat -->
+        <div id="insp-ai" class="insp-pane">
+          <div class="insp-hdr">
+            <span>✨ AI 四维与 K 线段落投研</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span id="ai-status-tag" class="mini-tag">就绪</span>
+              <button id="btn-insp-pool" class="tv-btn ghost xs" title="管理共享 ChatGPT OAuth 号池">号池</button>
+            </div>
+          </div>
+          <div id="ai-chat-scroll" class="ai-chat-scroll">
+            <div class="ai-welcome-card">
+              <div class="ai-welcome-title">选中 K 线段落问 AI</div>
+              <p>在左侧图表点击 <b>✨ 工具</b>（或直接按住 <kbd>Shift</kbd> 拖动鼠标框选任意一段 K 线），即可结合区间量价形态与同期公司公告深度复盘。</p>
+              <div class="ai-quick-chips">
+                <button class="ai-q-chip" data-aiq="综合大盘情绪、行业、MA5与布林带给出当前标的波段策略">📊 当前标的四维诊断</button>
+                <button class="ai-q-chip" data-aiq="分析近期成交量变化与关键支撑阻力位">📈 量价与支撑压力分析</button>
+              </div>
+            </div>
+          </div>
+          <div class="ai-input-bar">
+            <input id="ai-chat-input" type="text" placeholder="向 AI 提问当前标的或框选段落..." />
+            <button id="ai-chat-send" class="tv-btn primary sm">发送</button>
+          </div>
+        </div>
+
+        <!-- Panel 3: Alerts & Rules -->
+        <div id="insp-alerts" class="insp-pane">
+          <div class="insp-hdr">
+            <span>⏰ 警报规则与异动日志</span>
+            <div style="display:flex;gap:6px;">
+              <button id="btn-insp-new-alert" class="tv-btn primary xs">+ 新建</button>
+              <button id="btn-insp-ack-all" class="tv-btn ghost xs">全部已阅</button>
+            </div>
+          </div>
+          <div class="insp-subtabs">
+            <button class="insp-sub-btn active" data-alsub="log">触发日志</button>
+            <button class="insp-sub-btn" data-alsub="rules">条件提醒规则</button>
+          </div>
+          <div id="insp-alerts-body" class="insp-scroll"></div>
+        </div>
+
+        <!-- Panel 4: 5-Level Orderbook & Live Tick Tape -->
+        <div id="insp-orderbook" class="insp-pane">
+          <div class="insp-hdr">
+            <span>📊 五档盘口与实时逐笔</span>
+            <span id="ob-imbalance-tag" class="num muted">委比 --</span>
+          </div>
+          <div id="insp-orderbook-body" class="insp-scroll pad-10"></div>
+        </div>
+
+        <!-- Panel 5: Watch Note & Price Triggers -->
+        <div id="insp-memo" class="insp-pane">
+          <div class="insp-hdr">
+            <span>📝 交易计划与价位备忘</span>
+          </div>
+          <div class="insp-scroll pad-12">
+            <div class="tv-field">
+              <label>个股观察笔记</label>
+              <textarea id="memo-text" rows="5" placeholder="记录逻辑催化、波段买点、止盈止损纪律..."></textarea>
+            </div>
+            <div class="tv-row-2">
+              <div class="tv-field">
+                <label>目标上限价</label>
+                <input id="memo-hi" type="number" step="0.01" placeholder="0 为关闭" />
+              </div>
+              <div class="tv-field">
+                <label>防守下限价</label>
+                <input id="memo-lo" type="number" step="0.01" placeholder="0 为关闭" />
+              </div>
+            </div>
+            <label class="tv-check-row" style="margin:10px 0 14px;">
+              <input id="memo-ma5" type="checkbox" checked />
+              <span>开启日线 MA5 触及/突破自动预警</span>
+            </label>
+            <button id="memo-save-btn" class="tv-btn primary full">保存备忘与监控</button>
+            <div id="memo-save-msg" class="muted" style="font-size:12px;margin-top:8px;"></div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- FAR-RIGHT 44PX TRADINGVIEW ICON RAIL -->
+    <nav id="right-rail" class="right-rail" aria-label="右侧面板导航">
+      <button class="rail-icon active" data-pane="details" title="自选表与个股全维详情 (再次点击可收起侧栏)">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3" width="13" height="14" rx="1.8"/><path d="M6.5 7h7M6.5 10.5h7M6.5 14h4.5"/></svg>
+      </button>
+      <button class="rail-icon" data-pane="ai" title="AI 投研与 K 线段落对话">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3l1.8 4.2L16 9l-4.2 1.8L10 15l-1.8-4.2L4 9l4.2-1.8L10 3z"/></svg>
+      </button>
+      <button class="rail-icon" data-pane="alerts" title="警报管理与实时异动">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10.5" r="6.5"/><path d="M10 7v3.8l2.5 1.5"/></svg>
+        <span id="rail-alert-badge" class="rail-badge hidden">0</span>
+      </button>
+      <button class="rail-icon" data-pane="orderbook" title="五档盘口深度与逐笔成交">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5.5h9M3 10h14M3 14.5h6"/></svg>
+      </button>
+      <button class="rail-icon" data-pane="memo" title="观察笔记与价位提醒">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 15.5V17h1.5l8.8-8.8-1.5-1.5L4 15.5z"/><path d="M12.5 5.2l1.5 1.5 1.4-1.4a1 1 0 000-1.4l-.1-.1a1 1 0 00-1.4 0l-1.4 1.4z"/></svg>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-icon" data-hub="calendar" title="打开大事件与 IPO 日历">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4.5" width="14" height="12.5" rx="1.8"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>
+      </button>
+      <button class="rail-icon" data-hub="screener" title="打开全 A 股筛选器">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="6.8"/><circle cx="10" cy="10" r="2.8"/></svg>
+      </button>
+      <button class="rail-icon" data-hub="news" title="打开官方公告与新闻流">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 15a1 1 0 100 2 1 1 0 000-2zm0-5a6 6 0 016 6m-6-10a10 10 0 0110 10"/></svg>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 3. GLOBAL INTERACTIVE TOOLTIP (响应式交互浮层) -->
+  <div id="qt-tooltip" class="qt-tooltip hidden"></div>
+
+  <!-- 4. TOP-RIGHT URGENT ALERT TOAST STACK -->
+  <div id="urgent-toast-stack" class="urgent-toast-stack" aria-live="polite"></div>
+
+  <!-- 5. SYMBOL SEARCH & ADD MODAL (Shortcut /) -->
+  <div id="search-modal" class="tv-modal-backdrop hidden">
+    <div class="tv-modal search-modal">
+      <div class="search-bar-hdr">
+        <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L17 17"/></svg>
+        <input id="sym-search-input" type="text" placeholder="输入代码、股票简称或行业 (涵盖全部 5,583 只 A 股 / ETF / 指数 / 全球市场)..." autocomplete="off" />
+        <button id="sym-search-close" class="icon-close">×</button>
+      </div>
+      <div class="search-cat-pills" id="search-cat-pills">
+        <button class="tv-pill active" data-scat="ALL">全部</button>
+        <button class="tv-pill" data-scat="stock">股票</button>
+        <button class="tv-pill" data-scat="index">指数</button>
+        <button class="tv-pill" data-scat="etf">ETF</button>
+        <button class="tv-pill" data-scat="global">全球/外汇</button>
+      </div>
+      <div id="sym-search-results" class="search-results-list"></div>
+    </div>
+  </div>
+
+  <!-- 6. COMPOSABLE CUSTOM ALERT MODAL -->
+  <div id="custom-alert-modal" class="tv-modal-backdrop hidden">
+    <div class="tv-modal" style="width:460px;">
+      <div class="tv-modal-hdr">
+        <span id="ca-modal-title">新建价格与技术指标警报</span>
+        <button id="ca-close" class="icon-close">×</button>
+      </div>
+      <div class="tv-modal-body">
+        <div class="tv-field">
+          <label>监控标的</label>
+          <input id="ca-code" type="text" placeholder="如 300033.SZ" />
+        </div>
+        <div class="tv-field">
+          <label>触发类型</label>
+          <select id="ca-preset" class="tv-select">
+            <option value="price">价格穿越/到达指定价位</option>
+            <option value="pct">当日涨跌幅达到阈值 (%)</option>
+            <option value="price_ma">价格穿越均线 (MA / EMA)</option>
+            <option value="ma_cross">双均线金叉 / 死叉</option>
+            <option value="boll">价格触及/突破布林带上下轨</option>
+            <option value="macd">MACD DIF 金叉 / 死叉 DEA</option>
+          </select>
+        </div>
+        <div id="ca-dynamic-fields"></div>
+        <div class="tv-row-2" style="margin-top:8px;">
+          <div class="tv-field">
+            <label>触发频率</label>
+            <select id="ca-mode" class="tv-select">
+              <option value="once">仅一次</option>
+              <option value="every">每次满足均触发</option>
+            </select>
+          </div>
+          <div class="tv-field">
+            <label>指标周期</label>
+            <select id="ca-period" class="tv-select">
+              <option value="D">日线 (1D)</option>
+              <option value="60m">1小时 (60m)</option>
+              <option value="30m">30分钟</option>
+              <option value="15m">15分钟</option>
+              <option value="5m">5分钟</option>
+              <option value="W">周线 (1W)</option>
+            </select>
+          </div>
+        </div>
+        <div class="tv-field">
+          <label>警报消息备注</label>
+          <input id="ca-note" type="text" placeholder="例如：突破平台关键阻力位 / 回踩MA5低吸" />
+        </div>
+        <div id="ca-err" class="up" style="font-size:12px;min-height:16px;"></div>
+        <div class="tv-modal-ftr">
+          <button id="ca-cancel" class="tv-btn ghost">取消</button>
+          <button id="ca-save" class="tv-btn primary">创建警报</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. SHARED CHATGPT OAUTH ACCOUNT POOL & MODEL ROUTER MODAL -->
+  <div id="ai-cfg-modal" class="tv-modal-backdrop hidden">
+    <div class="tv-modal oauth-pool-modal">
+      <div class="tv-modal-hdr">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:15px;">✨ ChatGPT OAuth 多人共享订阅号池 & 模型路由中心</span>
+          <span id="pool-hdr-pill" class="pool-status-pill num">0 账号在线</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="pool-btn-refresh-all" class="tv-btn ghost xs" title="同步所有账号的 5小时/周度 剩余额度">🔄 刷新额度</button>
+          <button id="pool-btn-test-all" class="tv-btn ghost xs" title="对当前号池发起一次真实推理连通性自检">⚡ 连通自检</button>
+          <button id="ai-cfg-close" class="icon-close">×</button>
+        </div>
+      </div>
+
+      <div class="tv-modal-body" style="padding:14px 18px 16px;">
+        <!-- Top Router Strategy Bar -->
+        <div class="pool-router-bar">
+          <div class="tv-field" style="margin:0;">
+            <label>主推理通道</label>
+            <select id="cfg-provider-mode" class="tv-select">
+              <option value="auto">智能路由 (GPT号池 → 备用API → 本地引擎)</option>
+              <option value="chatgpt_pool">仅使用 ChatGPT OAuth 共享号池</option>
+              <option value="openai_api">仅使用自定义 API Key 接口</option>
+              <option value="local">仅使用本地毫秒级量化引擎</option>
+            </select>
+          </div>
+          <div class="tv-field" style="margin:0;">
+            <label>多账号负载均衡策略</label>
+            <select id="cfg-pool-strategy" class="tv-select">
+              <option value="least_used">剩余额度优先 (自动挑最充裕账号)</option>
+              <option value="round_robin">多人轮询均摊 (Round-Robin)</option>
+              <option value="priority_failover">主备顺延 (耗尽/429自动切下一号)</option>
+              <option value="pinned">固定优先指定账号 (超限自动兜底)</option>
+            </select>
+          </div>
+          <div class="tv-field" style="margin:0;">
+            <label>ChatGPT 订阅调用模型</label>
+            <select id="cfg-pool-model" class="tv-select">
+              <option value="gpt-5.2">GPT-5.2 · 旗舰通用投研 (推荐)</option>
+              <option value="gpt-5.3-codex">GPT-5.3-Codex · 深度量化推演</option>
+              <option value="gpt-5.2-codex">GPT-5.2-Codex · 高速结构化</option>
+              <option value="gpt-5">GPT-5 · 均衡综合分析</option>
+              <option value="codex-mini-latest">Codex-Mini · 极速省流模式</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Pool Navigation Subtabs -->
+        <div class="pool-tabs-bar" id="pool-tabs-bar">
+          <button class="pool-tab-btn active" data-ptab="accounts">🗂️ 共享账号池 (<span id="ptab-cnt" class="num">0</span>)</button>
+          <button class="pool-tab-btn" data-ptab="add">➕ 登录 / 添加新 GPT 账号</button>
+          <button class="pool-tab-btn" data-ptab="apikey">🔌 备用 API Key 兼容接口</button>
+        </div>
+
+        <!-- TAB 1: ACCOUNTS POOL LIST -->
+        <div id="pool-pane-accounts" class="pool-pane active">
+          <div id="pool-kpi-strip" class="pool-kpi-strip"></div>
+          <div id="pool-accounts-list" class="pool-accounts-list"></div>
+        </div>
+
+        <!-- TAB 2: ADD NEW OAUTH ACCOUNT (PKCE + DEVICE CODE + IMPORT) -->
+        <div id="pool-pane-add" class="pool-pane">
+          <div class="pool-tip-banner">
+            <b>💡 多人共用防串号提示：</b>每个成员可登录各自的 ChatGPT Plus / Pro / Team 账号贡献额度。在同一台电脑连续添加第 2 个以上账号时，请使用浏览器<b>无痕窗口</b>打开授权链接，防止浏览器复用上一个账号 Cookie。
+          </div>
+
+          <div class="tv-row-2" style="margin-bottom:10px;">
+            <div class="tv-field" style="margin:0;">
+              <label>账号展示昵称 (多人共用便于区分)</label>
+              <input id="oauth-acct-label" type="text" placeholder="例如：阿杰 Plus 主号 / 团队 Pro 1号" />
+            </div>
+            <div class="tv-field" style="margin:0;">
+              <label>提供成员 (选填)</label>
+              <input id="oauth-acct-owner" type="text" placeholder="例如：阿杰 / 研究组" />
+            </div>
+          </div>
+
+          <div class="oauth-methods-grid">
+            <!-- Method 1: OAuth Browser PKCE + Remote Callback Paste -->
+            <div class="oauth-method-card">
+              <div class="om-title">方式一：OAuth 网页授权登录 <span class="mini-tag" style="background:rgba(16,185,129,0.18);color:#34d399;">最稳妥 · 支持异地公网</span></div>
+              <p class="om-desc">点击下方按钮生成专属 PKCE 授权链接（或复制发给队友登录）。本机访问会自动捕获回调；<b>公网异地电脑</b>登录跳转至 <code>localhost:1455/auth/callback?...</code> 报错页时，直接复制地址栏整段链接粘贴到下方即可入池！</p>
+              <label class="tv-check-row" style="font-size:11.5px;color:#94a3b8;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
+                <input id="oauth-force-login" type="checkbox" checked />
+                <span>强制要求重新输入账号密码 (<code>prompt=login</code>，防止多号串号)</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                <button id="btn-oauth-open" class="tv-btn primary sm">🚀 打开 ChatGPT 授权登录页</button>
+                <button id="btn-oauth-copy" class="tv-btn ghost sm">📋 仅复制授权链接 (发给队友)</button>
+              </div>
+              <div id="oauth-pkce-status" class="oauth-live-hint hidden"></div>
+              <div class="oauth-paste-row">
+                <input id="oauth-cb-url" type="text" placeholder="异地登录请在此粘贴跳转后的 http://localhost:1455/auth/callback?code=... 完整地址" />
+                <button id="btn-oauth-submit-cb" class="tv-btn primary sm">✓ 解析入池</button>
+              </div>
+            </div>
+
+            <!-- Method 2 & 3: Device Code + Token/auth.json Import -->
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="oauth-method-card">
+                <div class="om-title">方式二：8 位设备验证码免回调登录</div>
+                <p class="om-desc">适合手机或异地免粘贴回调（需账号已在 ChatGPT 安全设置开启设备码开关）。</p>
+                <button id="btn-oauth-device" class="tv-btn ghost sm full">📱 获取 8 位设备验证码</button>
+                <div id="oauth-device-box" class="oauth-device-box hidden"></div>
+              </div>
+
+              <div class="oauth-method-card">
+                <div class="om-title">方式三：导入 <code>auth.json</code> / Refresh Token</div>
+                <textarea id="oauth-import-txt" rows="2" placeholder='粘贴 ~/.codex/auth.json 内容、rt_... 刷新令牌或 JWT...' style="width:100%;border-radius:6px;border:1px solid var(--border-strong);background:#0a0d14;color:#fff;padding:6px 8px;font-size:11.5px;font-family:var(--font-mono);resize:vertical;"></textarea>
+                <button id="btn-oauth-import" class="tv-btn ghost xs" style="margin-top:6px;">📥 验证并导入共享号池</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: FALLBACK OPENAI-COMPATIBLE API KEY -->
+        <div id="pool-pane-apikey" class="pool-pane">
+          <p class="muted" style="margin:0 0 12px;font-size:12px;line-height:1.55;">可同时配置 DeepSeek、硅基流动、通义千问、OpenAI 官方 Key 或本地 Ollama。在「智能路由」模式下，当共享 OAuth 号池全部处于冷却时将自动无缝降级至此接口。</p>
+          <div class="tv-row-2">
+            <div class="tv-field">
+              <label>Base URL</label>
+              <input id="cfg-base-url" type="text" placeholder="https://api.deepseek.com/v1" />
+            </div>
+            <div class="tv-field">
+              <label>Model 名称</label>
+              <input id="cfg-model" type="text" placeholder="deepseek-chat / qwen-max" />
+            </div>
+          </div>
+          <div class="tv-field">
+            <label>API Key</label>
+            <input id="cfg-api-key" type="password" placeholder="sk-... (留空不修改已保存密钥)" />
+          </div>
+        </div>
+
+        <div id="pool-feedback-msg" class="pool-feedback-msg"></div>
+
+        <div class="tv-modal-ftr" style="margin-top:10px;border-top:1px solid var(--border);padding-top:12px;">
+          <button id="ai-cfg-cancel" class="tv-btn ghost">关闭</button>
+          <button id="ai-cfg-save" class="tv-btn primary">💾 保存路由策略与配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
