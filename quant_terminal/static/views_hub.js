@@ -535,8 +535,44 @@
   }
 
   /* ========================================================================
-     2. BROWSER NEW TAB HUB (新标签页 - Exact Replica of 043802.png)
+     2. BROWSER NEW TAB HUB (新标签页 · 3-Tier Zero-Duplication Bento Architecture)
      ======================================================================== */
+  const SPOTLIGHT_WORKSPACES = [
+    {
+      id: "portfolio",
+      icon: "💼",
+      title: "当前持仓",
+      sub: "持仓市值盈亏与券商截图多模态同步",
+      action: "进入持仓面板",
+      accent: "#14b8a6",
+      glow: "rgba(20, 184, 166, 0.16)",
+      border: "rgba(20, 184, 166, 0.44)",
+      iconBg: "rgba(20, 184, 166, 0.13)",
+    },
+    {
+      id: "alert_studio",
+      icon: "🧱",
+      title: "报警积木",
+      sub: "Scratch 自由画布多列并发监控规则",
+      action: "打开积木画布",
+      accent: "#f59e0b",
+      glow: "rgba(245, 158, 11, 0.16)",
+      border: "rgba(245, 158, 11, 0.44)",
+      iconBg: "rgba(245, 158, 11, 0.13)",
+    },
+    {
+      id: "view_editor",
+      icon: "🧩",
+      title: "视图编辑器",
+      sub: "拖拽编排多图画布与四边停靠布局",
+      action: "编排工作空间",
+      accent: "#8b5cf6",
+      glow: "rgba(139, 92, 246, 0.18)",
+      border: "rgba(139, 92, 246, 0.46)",
+      iconBg: "rgba(139, 92, 246, 0.14)",
+    },
+  ];
+
   const LAYOUT_CARDS = [
     { id: "single", title: "单图标准看盘", sub: "全屏高清K线 · AI框选 · 副图指标", badge: "1×1" },
     { id: "mtf", title: "01. 多周期共振分析", sub: "周线 / 日线 / 1小时 / 15分 四图同屏", badge: "2×2" },
@@ -547,8 +583,6 @@
   ];
 
   const HUB_APPS = [
-    { type: "portfolio", title: "当前持仓 · 截图识别", icon: "💼", tint: "#14b8a6" },
-    { type: "alert_studio", title: "报警积木 · Scratch 3", icon: "🧱", tint: "#f59e0b" },
     { type: "anomalies", title: "个股异动 · 实时雷达", icon: "⚡", tint: "#f97316" },
     { type: "screener", title: "筛选器 · 股票", icon: "🎯", tint: "#2962ff" },
     { type: "heatmap_stock", title: "热图 · 股票", icon: "🟥", tint: "#e11d48" },
@@ -558,51 +592,62 @@
     { type: "yield_curve", title: "收益率曲线", icon: "📈", tint: "#f59e0b" },
     { type: "options", title: "期权 · T型链与波动率", icon: "⚡", tint: "#06b6d4" },
     { type: "market", title: "市场 · 情绪与板块", icon: "🧭", tint: "#6366f1" },
-    { type: "quant_lab_jump", title: "量化实验室 · 策略回测", icon: "🧪", tint: "#10b981" },
-    { type: "view_editor", title: "可视化视图编辑器", icon: "🧩", tint: "#8b5cf6" },
     { type: "settings", title: "系统设置中心", icon: "⚙️", tint: "#64748b" },
   ];
 
   async function renderNewTabHub(container, callbacks = {}) {
     let activeSec = callbacks.activeTab || "hub"; // "hub" | "portfolio" | "alerts" | "view_editor"
-    let pfCountBadge = "";
+    let pfCount = 0;
+    let ruleCount = (callbacks.getServerSnapshot?.()?.custom_alerts || []).length;
 
-    // Fetch lightweight portfolio count for the New Tab "当前持仓" tab badge
-    try {
-      const pf = await apiGet("/api/portfolio");
-      const cnt = (pf.positions || []).length;
-      if (cnt > 0) pfCountBadge = `${cnt}`;
-    } catch (_) {}
+    const [pfRes, alRes] = await Promise.allSettled([
+      apiGet("/api/portfolio"),
+      apiGet("/api/custom-alerts"),
+    ]);
+    if (pfRes.status === "fulfilled" && pfRes.value) {
+      pfCount = (pfRes.value.positions || []).length;
+    }
+    if (alRes.status === "fulfilled" && alRes.value) {
+      ruleCount = (alRes.value.rules || []).length;
+    }
+
+    const SUB_TITLES = {
+      portfolio: "💼 当前持仓",
+      alerts: "🧱 报警积木",
+      view_editor: "🧩 视图编辑器",
+    };
+
+    function badgeTextFor(spotId) {
+      if (spotId === "portfolio") return `${pfCount} 只持仓`;
+      if (spotId === "alert_studio") return `${ruleCount} 条规则`;
+      return "自由定制";
+    }
 
     function drawShell() {
+      const isSub = activeSec === "portfolio" || activeSec === "alerts" || activeSec === "view_editor";
       container.innerHTML = `
         <div class="nt-shell">
-          <div class="nt-top-tabs" role="tablist">
-            <button class="nt-top-tab ${activeSec === "hub" ? "active" : ""}" data-nt-tab="hub" role="tab" aria-selected="${activeSec === "hub" ? "true" : "false"}">
-              <span>🧭 快捷导航</span>
-            </button>
-            <button class="nt-top-tab ${activeSec === "portfolio" ? "active" : ""}" data-nt-tab="portfolio" role="tab" aria-selected="${activeSec === "portfolio" ? "true" : "false"}">
-              <span>💼 当前持仓</span>
-              ${pfCountBadge ? `<span id="nt-pf-cnt" class="nt-tab-badge num">${esc(pfCountBadge)}</span>` : `<span id="nt-pf-cnt" class="nt-tab-badge num hidden"></span>`}
-            </button>
-            <button class="nt-top-tab ${activeSec === "alerts" ? "active" : ""}" data-nt-tab="alerts" role="tab" aria-selected="${activeSec === "alerts" ? "true" : "false"}">
-              <span>🧱 报警积木</span>
-            </button>
-            <button class="nt-top-tab ${activeSec === "view_editor" ? "active" : ""}" data-nt-tab="view_editor" role="tab" aria-selected="${activeSec === "view_editor" ? "true" : "false"}">
-              <span>🧩 视图编辑</span>
-            </button>
-          </div>
+          ${
+            isSub
+              ? `<div class="nt-sub-crumb">
+                  <button type="button" class="nt-crumb-back" id="nt-crumb-back">← 返回新标签页</button>
+                  <span class="nt-crumb-sep">/</span>
+                  <span class="nt-crumb-title">${esc(SUB_TITLES[activeSec] || "")}</span>
+                </div>`
+              : ""
+          }
           <div id="nt-tab-body" class="nt-tab-body" style="display:flex;flex-direction:column;"></div>
         </div>
       `;
 
-      container.querySelectorAll("[data-nt-tab]").forEach((btn) => {
-        btn.onclick = () => {
-          activeSec = btn.dataset.ntTab;
-          if (callbacks.onNewTabSection) callbacks.onNewTabSection(activeSec);
+      const backBtn = container.querySelector("#nt-crumb-back");
+      if (backBtn) {
+        backBtn.onclick = () => {
+          activeSec = "hub";
+          if (callbacks.onNewTabSection) callbacks.onNewTabSection("hub");
           drawShell();
         };
-      });
+      }
 
       const bodyEl = container.querySelector("#nt-tab-body");
       if (activeSec === "portfolio") {
@@ -610,18 +655,14 @@
           ...callbacks,
           embedded: true,
           onPortfolioCountChange: (cnt) => {
-            pfCountBadge = cnt > 0 ? String(cnt) : "";
-            const b = container.querySelector("#nt-pf-cnt");
-            if (b) {
-              b.textContent = pfCountBadge;
-              b.classList.toggle("hidden", !pfCountBadge);
-            }
+            pfCount = Math.max(0, Number(cnt) || 0);
           },
         });
         return;
       }
       if (activeSec === "alerts") {
-        renderAlertStudioPage(bodyEl, callbacks);
+        const renderAlerts = window.QTViews?.renderAlertStudioPage || renderAlertStudioPage;
+        renderAlerts(bodyEl, callbacks);
         return;
       }
       if (activeSec === "view_editor") {
@@ -634,16 +675,43 @@
           <div class="newtab-top">
             <div class="newtab-hdr-row">
               <h1 class="newtab-h1">超级图表</h1>
-              <div class="newtab-search-pill" id="nt-search-trigger">
+              <div class="newtab-search-pill" id="nt-search-trigger" role="button" tabindex="0">
                 <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="5.3"/><path d="M12.2 12.2L16 16"/></svg>
                 <span>搜索股票、ETF、指数或全球资产 (/)</span>
               </div>
             </div>
 
-            <div class="newtab-layouts-row">
-              <div class="nt-layout-card dashed" id="nt-create-blank">
-                <span>🧩 打开视图编辑器 (拖拽定制多视图)</span>
+            <section class="nt-spotlight-section" aria-label="核心工作台">
+              <div class="nt-section-hdr">
+                <span class="nt-section-title"><span class="nt-section-dot"></span>核心工作台</span>
+                <span class="nt-section-meta">高频交互引擎 · 独立工作流</span>
               </div>
+              <div class="nt-spotlight-grid">
+                ${SPOTLIGHT_WORKSPACES.map(
+                  (sp) => `
+                  <button type="button" class="nt-spot-card" data-spot="${sp.id}" style="--spot-accent:${sp.accent};--spot-glow:${sp.glow};--spot-border:${sp.border};--spot-icon-bg:${sp.iconBg};">
+                    <div class="nt-spot-top">
+                      <span class="nt-spot-icon">${sp.icon}</span>
+                      <span class="nt-spot-badge num"><span class="nt-spot-badge-dot"></span>${esc(badgeTextFor(sp.id))}</span>
+                    </div>
+                    <div class="nt-spot-body">
+                      <div class="nt-spot-title">${esc(sp.title)}</div>
+                      <div class="nt-spot-sub">${esc(sp.sub)}</div>
+                    </div>
+                    <div class="nt-spot-foot">
+                      <span>${esc(sp.action)}</span>
+                      <span class="nt-spot-arrow" aria-hidden="true">→</span>
+                    </div>
+                  </button>`
+                ).join("")}
+              </div>
+            </section>
+
+            <div class="nt-section-hdr">
+              <span class="nt-section-title">专业看盘布局</span>
+              <span class="nt-section-meta num">${LAYOUT_CARDS.length} 种多图工作空间</span>
+            </div>
+            <div class="newtab-layouts-row">
               ${LAYOUT_CARDS.map(
                 (l) => `
                 <div class="nt-layout-card" data-layout="${l.id}">
@@ -659,56 +727,55 @@
 
           <div class="newtab-aurora-divider"></div>
 
-          <div class="newtab-grid-wrap">
-            ${HUB_APPS.map(
-              (app) => `
-              <div class="nt-app-card" data-apptype="${app.type}">
-                <div class="nt-app-art" style="background:radial-gradient(circle at 50% 38%, ${app.tint}2b 0%, var(--bg-card) 78%);">
-                  <div class="nt-app-icon-box" style="border-color:${app.tint}66;">
-                    <span style="font-size:24px;">${app.icon}</span>
+          <div class="newtab-tools-section">
+            <div class="nt-section-hdr">
+              <span class="nt-section-title">投研与市场工具</span>
+              <span class="nt-section-meta num">${HUB_APPS.length} 项专业模块</span>
+            </div>
+            <div class="newtab-grid-wrap">
+              ${HUB_APPS.map(
+                (app) => `
+                <div class="nt-app-card" data-apptype="${app.type}">
+                  <div class="nt-app-art" style="background:radial-gradient(circle at 50% 38%, ${app.tint}2b 0%, var(--bg-card) 78%);">
+                    <div class="nt-app-icon-box" style="border-color:${app.tint}66;">
+                      <span style="font-size:24px;">${app.icon}</span>
+                    </div>
                   </div>
-                </div>
-                <div class="nt-app-lbl">${esc(app.title)}</div>
-              </div>`
-            ).join("")}
+                  <div class="nt-app-lbl">${esc(app.title)}</div>
+                </div>`
+              ).join("")}
+            </div>
           </div>
         </div>
       `;
 
       const st = bodyEl.querySelector("#nt-search-trigger");
-      if (st && callbacks.openSearch) st.onclick = () => callbacks.openSearch("open_chart");
-
-      const blank = bodyEl.querySelector("#nt-create-blank");
-      if (blank) {
-        blank.onclick = () => {
-          if (callbacks.viewEditorCtx) {
-            activeSec = "view_editor";
-            if (callbacks.onNewTabSection) callbacks.onNewTabSection("view_editor");
-            drawShell();
-          } else if (callbacks.openViewEditor) {
-            callbacks.openViewEditor(null);
-          } else if (callbacks.openSubPage) {
-            callbacks.openSubPage("view_editor");
-          } else if (callbacks.openLayout) {
-            callbacks.openLayout("single");
+      if (st && callbacks.openSearch) {
+        st.onclick = () => callbacks.openSearch("open_chart");
+        st.onkeydown = (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            callbacks.openSearch("open_chart");
           }
         };
       }
 
-      bodyEl.querySelectorAll("[data-layout]").forEach((el) => {
-        el.onclick = () => callbacks.openLayout && callbacks.openLayout(el.dataset.layout);
-      });
-
-      bodyEl.querySelectorAll("[data-apptype]").forEach((el) => {
+      bodyEl.querySelectorAll("[data-spot]").forEach((el) => {
         el.onclick = () => {
-          const tp = el.dataset.apptype;
-          if (tp === "quant_lab_jump") {
-            if (callbacks.openLayout) callbacks.openLayout("quant_lab");
-          } else if (tp === "portfolio") {
+          const sp = el.dataset.spot;
+          if (sp === "portfolio") {
             activeSec = "portfolio";
             if (callbacks.onNewTabSection) callbacks.onNewTabSection("portfolio");
             drawShell();
-          } else if (tp === "view_editor") {
+          } else if (sp === "alert_studio") {
+            if (callbacks.openAlertStudio) callbacks.openAlertStudio(null);
+            else if (callbacks.openSubPage) callbacks.openSubPage("alert_studio");
+            else {
+              activeSec = "alerts";
+              if (callbacks.onNewTabSection) callbacks.onNewTabSection("alerts");
+              drawShell();
+            }
+          } else if (sp === "view_editor") {
             if (callbacks.viewEditorCtx) {
               activeSec = "view_editor";
               if (callbacks.onNewTabSection) callbacks.onNewTabSection("view_editor");
@@ -718,17 +785,23 @@
             } else if (callbacks.openSubPage) {
               callbacks.openSubPage("view_editor");
             }
-          } else if (tp === "alert_studio") {
-            if (callbacks.openAlertStudio) callbacks.openAlertStudio(null);
-            else if (callbacks.openSubPage) callbacks.openSubPage("alert_studio");
-          } else if (callbacks.openSubPage) {
-            callbacks.openSubPage(tp);
           }
         };
       });
 
+      bodyEl.querySelectorAll("[data-layout]").forEach((el) => {
+        el.onclick = () => callbacks.openLayout && callbacks.openLayout(el.dataset.layout);
+      });
+
+      bodyEl.querySelectorAll("[data-apptype]").forEach((el) => {
+        el.onclick = () => {
+          const tp = el.dataset.apptype;
+          if (callbacks.openSubPage) callbacks.openSubPage(tp);
+        };
+      });
+
       // Interactive cursor-following spotlight glow on New Tab Hub cards
-      bodyEl.querySelectorAll(".nt-layout-card, .nt-app-card").forEach((card) => {
+      bodyEl.querySelectorAll(".nt-spot-card, .nt-layout-card, .nt-app-card").forEach((card) => {
         card.addEventListener("mousemove", (e) => {
           const r = card.getBoundingClientRect();
           card.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(1)}px`);
@@ -753,10 +826,18 @@
       finCache.set(code, fin);
     }
 
+    const STMT_SUB_MAP = { income: "income", balance: "balance", cashflow: "cashflow" };
+    const VALID_TABS = new Set(["overview", "statements", "statistics", "estimates", "dividends", "earnings", "segments"]);
+    const initialTab = STMT_SUB_MAP[subTab]
+      ? "statements"
+      : VALID_TABS.has(subTab)
+      ? subTab
+      : "overview";
+
     const state = {
-      tab: subTab || "overview",
+      tab: initialTab,
       drillKey: null, // pe_ttm | basic_eps | employees | div_yield
-      stmtKind: "income", // income | balance | cashflow
+      stmtKind: STMT_SUB_MAP[subTab] || "income", // income | balance | cashflow
       stmtFreq: "annual", // annual | quarterly
       valFreq: "annual",
       profFreq: "annual",
@@ -3976,7 +4057,7 @@
       { id: "reset", icon: "🔄", label: "配置导出与重置" },
     ];
 
-    const QUICK_SEARCH_TAGS = ["白天模式", "自选表头", "换手率", "悬浮窗", "键盘流", "分屏", "十档盘口", "音效"];
+    const QUICK_SEARCH_TAGS = ["白天模式", "K线形态", "换肤", "自选表头", "换手率", "悬浮窗", "键盘流", "十档盘口", "音效"];
 
     const SHORTLIST_PRESETS = [
       {
@@ -4201,15 +4282,77 @@
           `);
         }
 
-        const skinKws = `K线画布主题皮肤 换肤 skin ${skins.map((s) => `${s.name} ${s.desc}`).join(" ")}`;
+        const CHART_TYPES = [
+          {
+            id: "candles",
+            label: "实心蜡烛",
+            sub: "Candles",
+            svg: `<svg viewBox="0 0 24 18" width="22" height="16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2v14M12 4v12M18 1v14"/><rect x="4" y="5" width="4" height="7" rx="0.6" fill="currentColor"/><rect x="10" y="7" width="4" height="6" rx="0.6" fill="currentColor"/><rect x="16" y="4" width="4" height="7" rx="0.6" fill="currentColor"/></svg>`,
+          },
+          {
+            id: "hollow",
+            label: "空心蜡烛",
+            sub: "Hollow Candles",
+            svg: `<svg viewBox="0 0 24 18" width="22" height="16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 2v3M6 12v4M12 4v3M12 13v3M18 1v3M18 11v4"/><rect x="4" y="5" width="4" height="7" rx="0.6"/><rect x="10" y="7" width="4" height="6" rx="0.6"/><rect x="16" y="4" width="4" height="7" rx="0.6"/></svg>`,
+          },
+          {
+            id: "bars",
+            label: "美国线 OHLC",
+            sub: "OHLC Bars",
+            svg: `<svg viewBox="0 0 24 18" width="22" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 3v12M3.5 9H6M6 6h2.5M12 4v11M9.5 11H12M12 7h2.5M18 2v13M15.5 8H18M18 5h2.5"/></svg>`,
+          },
+          {
+            id: "heikin",
+            label: "平均K线 HA",
+            sub: "Heikin Ashi",
+            svg: `<svg viewBox="0 0 24 18" width="22" height="16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 6v9M12 4v10M18 2v9"/><rect x="4" y="8" width="4" height="5" rx="0.6" fill="currentColor" fill-opacity="0.45"/><rect x="10" y="6" width="4" height="6" rx="0.6" fill="currentColor" fill-opacity="0.72"/><rect x="16" y="4" width="4" height="5.5" rx="0.6" fill="currentColor"/></svg>`,
+          },
+          {
+            id: "area",
+            label: "渐变面积图",
+            sub: "Gradient Area",
+            svg: `<svg viewBox="0 0 24 18" width="22" height="16" fill="none"><path d="M2 13L7 9l5 2.5L17 5l5 3v7H2z" fill="currentColor" fill-opacity="0.22"/><path d="M2 13L7 9l5 2.5L17 5l5 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+          },
+          {
+            id: "line",
+            label: "收盘折线图",
+            sub: "Close Line",
+            svg: `<svg viewBox="0 0 24 18" width="22" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13l5-4.5 4.5 2.5L17 4.5 22 7.5"/></svg>`,
+          },
+        ];
+        const activeCtype = cfg.chartType || "candles";
+        const ctypeKws = "K线形态 chart type chartType 蜡烛 实心蜡烛 空心蜡烛 美国线 OHLC 平均K线 HA Heikin Ashi 面积图 渐变面积图 折线图 收盘折线图 皮肤 换肤";
+        const showChartTypes = matchesSearch(ctypeKws, q);
+        if (showChartTypes) matchedRowCount++;
+
+        const skinKws = `K线画布主题皮肤 皮肤 换肤 配色 skin ${skins.map((s) => `${s.name} ${s.desc}`).join(" ")}`;
         const showSkins = matchesSearch(skinKws, q);
         if (showSkins) matchedRowCount++;
 
-        if (rows.length || showSkins) {
+        if (rows.length || showChartTypes || showSkins) {
           blocks.push(`
             <section class="settings-section-block" data-sec="appearance">
-              ${!searching ? `<h2 class="settings-sec-title">🎨 外观与日夜主题</h2><p class="settings-sec-sub">自由切换白天模式 / 黑夜模式、K 线画布主题皮肤与涨跌颜色极性，多屏窗口即时同步。</p>` : ""}
+              ${!searching ? `<h2 class="settings-sec-title">🎨 外观与日夜主题</h2><p class="settings-sec-sub">自由切换白天模式 / 黑夜模式、K 线形态、画布主题皮肤与涨跌颜色极性，多屏窗口即时同步。</p>` : ""}
               ${rows.length ? `<div class="settings-card">${rows.join("")}</div>` : ""}
+              ${
+                showChartTypes
+                  ? `<div class="settings-card">
+                      <div class="settings-card-title"><span>${hl("K 线形态 (Chart Type)", q)}</span>${searching ? `<span class="settings-sec-badge">外观与日夜主题</span>` : `<span class="muted" style="font-size:11.5px;">主图与多图副画布即时同步</span>`}</div>
+                      <div class="settings-ctype-grid">
+                        ${CHART_TYPES.map(
+                          (ct) => `
+                          <button type="button" class="settings-ctype-btn ${activeCtype === ct.id ? "active" : ""}" data-set-ctype="${ct.id}">
+                            <span class="ctype-glyph">${ct.svg}</span>
+                            <div style="min-width:0;">
+                              <div class="ctype-lbl-main">${hl(ct.label, q)}</div>
+                              <div class="ctype-lbl-sub">${hl(ct.sub, q)}</div>
+                            </div>
+                          </button>`
+                        ).join("")}
+                      </div>
+                    </div>`
+                  : ""
+              }
               ${
                 showSkins
                   ? `<div class="settings-card">
@@ -4820,6 +4963,12 @@
           drawContent();
         };
       });
+      host.querySelectorAll("[data-set-ctype]").forEach((b) => {
+        b.onclick = () => {
+          ctx.updateConfig && ctx.updateConfig({ chartType: b.dataset.setCtype });
+          drawContent();
+        };
+      });
       host.querySelectorAll("[data-set-skin]").forEach((b) => {
         b.onclick = () => {
           ctx.updateConfig && ctx.updateConfig({ skinId: b.dataset.setSkin });
@@ -5091,6 +5240,8 @@
       { v: "60m", l: "60分" },
       { v: "D", l: "日线(D)" },
       { v: "W", l: "周线(W)" },
+      { v: "M", l: "月线(M)" },
+      { v: "Y", l: "年线(Y)" },
     ];
 
     function makeBlankDraft(grid = "1x2") {
@@ -5374,8 +5525,7 @@
             <div class="ve-topbar-right">
               <button id="ve-save-btn" class="tv-btn ghost sm">💾 保存视图</button>
               <button id="ve-apply-btn" class="tv-btn primary sm">✓ 保存并应用</button>
-              <button id="ve-replay-btn" class="tv-btn primary sm" style="background:#7c3aed;border-color:#7c3aed;">⏪ 保存并多视图回放</button>
-              <button id="ve-split-replay-btn" class="tv-btn ghost sm" title="将当前编排视图作为独立分屏窗口启动，与主屏同步回放">🪟 分屏联动回放</button>
+              <button id="ve-split-replay-btn" class="tv-btn ghost sm" title="将当前编排视图作为独立分屏窗口启动">🪟 独立分屏</button>
             </div>
           </header>
 
@@ -5431,7 +5581,7 @@
                           <div class="ve-saved-acts">
                             <button class="tv-btn primary xs" data-act-apply="${esc(v.id)}">应用</button>
                             <button class="tv-btn ghost xs" data-act-edit="${esc(v.id)}">载入编辑</button>
-                            <button class="tv-btn ghost xs" data-act-split="${esc(v.id)}">🪟 副屏回放</button>
+                            <button class="tv-btn ghost xs" data-act-split="${esc(v.id)}">🪟 副屏打开</button>
                             ${!v.builtin ? `<button class="tv-btn ghost xs" data-act-del="${esc(v.id)}" style="color:#f87171;">删除</button>` : ""}
                           </div>
                         </div>`
@@ -7008,6 +7158,315 @@
     render();
   }
 
+  /* ========================================================================
+     16. RIGHT SIDEBAR COMPACT FINANCIALS PANEL (右侧栏紧凑财务数据面板 · 324px)
+     ======================================================================== */
+  async function renderRightFinancialsPane(container, code, callbacks = {}) {
+    if (!container) return;
+    const sym = String(code || "").trim();
+    if (!sym) {
+      container.innerHTML = `
+        <div class="rf-pane">
+          <div class="rf-sticky-hdr"><span class="rf-hdr-title">📊 财务数据</span></div>
+          <div class="rf-scroll"><div class="rf-error-box"><span class="muted">请先在自选表或图表中选择标的</span></div></div>
+        </div>
+      `;
+      return;
+    }
+
+    const reqId = (container.__rfReqId = (container.__rfReqId || 0) + 1);
+
+    const openFull = (subTab = "overview") => {
+      if (callbacks.openFullFinancials) callbacks.openFullFinancials(sym, subTab);
+      else if (callbacks.openSubPage) callbacks.openSubPage("financials", sym, subTab);
+    };
+
+    const renderSkeleton = () => {
+      container.innerHTML = `
+        <div class="rf-pane">
+          <div class="rf-sticky-hdr">
+            <span class="rf-hdr-title">📊 财务数据 · ${esc(sym)}</span>
+            <button type="button" class="rf-full-btn" id="rf-full-jump">完整财报 ↗</button>
+          </div>
+          <div class="rf-scroll">
+            <div class="rf-kpi-grid">
+              ${Array.from({ length: 6 }, () => `<div class="rf-skel-block" style="height:52px;"></div>`).join("")}
+            </div>
+            <div class="rf-skel-block" style="height:165px;"></div>
+            <div class="rf-skel-block" style="height:132px;"></div>
+            <div class="rf-skel-block" style="height:78px;"></div>
+          </div>
+        </div>
+      `;
+      const jb = container.querySelector("#rf-full-jump");
+      if (jb) jb.onclick = () => openFull("overview");
+    };
+
+    let fin = callbacks.forceRefresh ? null : finCache.get(sym);
+    if (!fin) {
+      renderSkeleton();
+      try {
+        fin = await apiGet(`/api/financials?code=${encodeURIComponent(sym)}`);
+        finCache.set(sym, fin);
+      } catch (err) {
+        if (container.__rfReqId !== reqId) return;
+        container.innerHTML = `
+          <div class="rf-pane">
+            <div class="rf-sticky-hdr">
+              <span class="rf-hdr-title">📊 财务数据 · ${esc(sym)}</span>
+              <button type="button" class="rf-full-btn" id="rf-full-jump">完整财报 ↗</button>
+            </div>
+            <div class="rf-scroll">
+              <div class="rf-error-box">
+                <div style="font-size:12.5px;font-weight:600;color:var(--text-bright);">财务数据加载失败</div>
+                <div class="muted" style="font-size:11.5px;">${esc(err?.message || "网络或数据源暂不可用")}</div>
+                <button type="button" class="tv-btn primary xs" id="rf-retry-btn">重新加载</button>
+              </div>
+            </div>
+          </div>
+        `;
+        const jb = container.querySelector("#rf-full-jump");
+        if (jb) jb.onclick = () => openFull("overview");
+        const rb = container.querySelector("#rf-retry-btn");
+        if (rb) rb.onclick = () => renderRightFinancialsPane(container, sym, { ...callbacks, forceRefresh: true });
+        return;
+      }
+    }
+
+    if (container.__rfReqId !== reqId) return;
+
+    const kf = fin.overview?.key_facts || {};
+    const val = fin.overview?.valuation || {};
+    const statRows = [];
+    (fin.statistics?.sections || []).forEach((s) => (s.rows || []).forEach((r) => statRows.push(r)));
+    const findStat = (id) => statRows.find((r) => r.id === id);
+
+    const incAnnRows = fin.statements?.income?.annual?.rows || [];
+    const cfAnnRows = fin.statements?.cashflow?.annual?.rows || [];
+    const findRow = (rows, id) => rows.find((r) => r.id === id);
+
+    const revAnnRow = findRow(incAnnRows, "rev");
+    const gpAnnRow = findRow(incAnnRows, "gp");
+    const opexAnnRow = findRow(incAnnRows, "opex");
+    const ocfAnnRow = findRow(cfAnnRows, "ocf");
+
+    const peTtm = Number(kf.pe_ttm ?? val.pe_ttm ?? 0);
+    const peDyn = Number(kf.pe_dynamic ?? val.pe_dynamic ?? (peTtm ? peTtm * 0.915 : 0));
+    const peStatic = Number(kf.pe_static ?? val.pe_static ?? (peTtm ? peTtm * 1.075 : 0));
+    const pbMrq = Number(kf.pb_mrq ?? val.pb_mrq ?? 0);
+    const roeTtm = Number(kf.roe_ttm ?? findStat("roe")?.current ?? 0);
+    const divYield = Number(kf.div_yield_ttm ?? fin.dividends?.yield_ttm ?? 0);
+
+    const revTtm = Number(revAnnRow?.ttm ?? val.revenue_yi ?? 0);
+    const gpTtm = Number(gpAnnRow?.ttm ?? 0);
+    const grossMargin = Number(
+      findStat("gm")?.current ?? (revTtm > 0 ? (gpTtm / revTtm) * 100 : 0)
+    );
+    const netMargin = Number(kf.net_margin ?? findStat("nm")?.current ?? 0);
+    const ocfTtm = Number(ocfAnnRow?.ttm ?? fin.overview?.cashflow_mini?.annual?.operating?.slice(-1)?.[0] ?? 0);
+    const debtRatio = Number(
+      findStat("da")?.current ?? fin.overview?.balance_mini?.annual?.debt_to_assets?.slice(-1)?.[0] ?? 0
+    );
+    const opexTtm = Math.abs(Number(opexAnnRow?.ttm ?? 0));
+    const rdRatio = revTtm > 0 ? (opexTtm / revTtm) * 100 : 0;
+
+    const fmtCompactYi = (v) => {
+      if (v == null || Number.isNaN(Number(v))) return "—";
+      const n = Number(v);
+      if (Math.abs(n) >= 10000) return `${(n / 10000).toFixed(2)}万亿`;
+      if (Math.abs(n) >= 1000) return `${n.toFixed(0)}亿`;
+      return `${n.toFixed(1)}亿`;
+    };
+
+    const QUICK_CHIPS = [
+      { id: "income", label: "利润表" },
+      { id: "balance", label: "资产负债" },
+      { id: "cashflow", label: "现金流" },
+      { id: "statistics", label: "估值统计" },
+      { id: "dividends", label: "股息分红" },
+      { id: "estimates", label: "业绩预测" },
+    ];
+
+    let trendFreq = "annual"; // "annual" | "quarterly"
+
+    const buildTrendRowsHtml = () => {
+      const ds = fin.statements?.income?.[trendFreq];
+      if (!ds || !Array.isArray(ds.periods) || !ds.periods.length) {
+        return `<div class="muted" style="font-size:11.5px;padding:6px 0;">暂无期报营收趋势数据</div>`;
+      }
+      const rRow = findRow(ds.rows || [], "rev") || { values: [], yoy: [] };
+      const nRow = findRow(ds.rows || [], "ni") || { values: [], yoy: [] };
+      const takeCnt = trendFreq === "annual" ? 5 : 4;
+      const startIdx = Math.max(0, ds.periods.length - takeCnt);
+      const items = [];
+      for (let i = ds.periods.length - 1; i >= startIdx; i--) {
+        items.push({
+          period: ds.periods[i],
+          rev: Number(rRow.values?.[i] ?? 0),
+          revYoy: rRow.yoy?.[i],
+          ni: Number(nRow.values?.[i] ?? 0),
+          niYoy: nRow.yoy?.[i],
+        });
+      }
+      const maxRev = Math.max(1, ...items.map((x) => Math.abs(x.rev)));
+      const maxNi = Math.max(1, ...items.map((x) => Math.abs(x.ni)));
+
+      return items
+        .map((it) => {
+          const revW = Math.max(4, Math.min(100, (Math.abs(it.rev) / maxRev) * 100));
+          const niW = Math.max(4, Math.min(100, (Math.abs(it.ni) / maxNi) * 100));
+          const revYoyTxt = it.revYoy != null ? signPct(it.revYoy, 1) : "—";
+          const niYoyTxt = it.niYoy != null ? signPct(it.niYoy, 1) : "—";
+          return `
+            <div class="rf-trend-row">
+              <span class="rf-period-lbl num">${esc(it.period)}</span>
+              <div class="rf-bars-stack">
+                <div class="rf-bar-line">
+                  <div class="rf-bar-track"><div class="rf-bar-fill rev" style="width:${revW.toFixed(1)}%;"></div></div>
+                  <span class="rf-bar-val num">${fmtCompactYi(it.rev)}</span>
+                  <span class="rf-bar-yoy num ${it.revYoy != null ? clsPct(it.revYoy) : "muted"}">${revYoyTxt}</span>
+                </div>
+                <div class="rf-bar-line">
+                  <div class="rf-bar-track"><div class="rf-bar-fill ${it.ni < 0 ? "ni-neg" : "ni"}" style="width:${niW.toFixed(1)}%;"></div></div>
+                  <span class="rf-bar-val num">${fmtCompactYi(it.ni)}</span>
+                  <span class="rf-bar-yoy num ${it.niYoy != null ? clsPct(it.niYoy) : "muted"}">${niYoyTxt}</span>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    };
+
+    const fullTitle = `${fin.name || sym} (${fin.code || sym})`;
+
+    container.innerHTML = `
+      <div class="rf-pane">
+        <div class="rf-sticky-hdr">
+          <span class="rf-hdr-title" title="${esc(fullTitle)}">📊 财务数据 · ${esc(fullTitle)}</span>
+          <button type="button" class="rf-full-btn" id="rf-full-jump">完整财报 ↗</button>
+        </div>
+
+        <div class="rf-scroll">
+          <div class="rf-meta-strip">
+            <span class="rf-meta-ind">${esc(fin.exchange || "A股")} · ${esc(fin.industry || "--")}${fin.sub_industry && fin.sub_industry !== fin.industry ? ` / ${esc(fin.sub_industry)}` : ""}</span>
+            <span class="num">单位: 亿元</span>
+          </div>
+
+          <!-- 2x3 Compact Core Valuation Grid -->
+          <div class="rf-kpi-grid">
+            <div class="rf-kpi-card">
+              <span class="rf-kpi-lbl">总市值</span>
+              <span class="rf-kpi-val num">${C().fmtYi(kf.market_cap_yi)}</span>
+            </div>
+            <div class="rf-kpi-card rf-kpi-pe pe-hover-trigger" tabindex="0"
+              data-pe-code="${esc(fin.code || sym)}"
+              data-pe-name="${esc(fin.name || sym)}"
+              data-pe-dyn="${peDyn.toFixed(2)}"
+              data-pe-static="${peStatic.toFixed(2)}"
+              data-pe-ttm="${peTtm.toFixed(2)}">
+              <span class="rf-kpi-lbl"><span>PE (TTM)</span><span class="rf-pe-hint">动/静/TTM</span></span>
+              <span class="rf-kpi-val num">${C().fmtNum(peTtm)}</span>
+            </div>
+            <div class="rf-kpi-card">
+              <span class="rf-kpi-lbl">PB (MRQ)</span>
+              <span class="rf-kpi-val num">${C().fmtNum(pbMrq)}</span>
+            </div>
+            <div class="rf-kpi-card">
+              <span class="rf-kpi-lbl">ROE (TTM)</span>
+              <span class="rf-kpi-val num ${roeTtm >= 15 ? "up" : ""}">${C().fmtNum(roeTtm)}%</span>
+            </div>
+            <div class="rf-kpi-card">
+              <span class="rf-kpi-lbl">股息率 (TTM)</span>
+              <span class="rf-kpi-val num">${C().fmtNum(divYield)}%</span>
+            </div>
+            <div class="rf-kpi-card">
+              <span class="rf-kpi-lbl">毛利率</span>
+              <span class="rf-kpi-val num">${C().fmtNum(grossMargin)}%</span>
+            </div>
+          </div>
+
+          <!-- Revenue & Net Income Trend -->
+          <div class="rf-section">
+            <div class="rf-sec-hdr">
+              <span class="rf-sec-title">营收与净利润趋势</span>
+              <div class="rf-freq-seg">
+                <button type="button" class="rf-freq-btn active" data-rf-freq="annual">年度</button>
+                <button type="button" class="rf-freq-btn" data-rf-freq="quarterly">季度</button>
+              </div>
+            </div>
+            <div class="rf-legend-row">
+              <span class="rf-legend-items">
+                <span><i class="rf-dot" style="background:#2962ff;"></i>营收</span>
+                <span><i class="rf-dot" style="background:#26c6da;"></i>净利</span>
+              </span>
+              <span>金额 / 同比 YoY</span>
+            </div>
+            <div class="rf-trend-list" id="rf-trend-host">${buildTrendRowsHtml()}</div>
+          </div>
+
+          <!-- Profitability & Cashflow -->
+          <div class="rf-section">
+            <div class="rf-sec-hdr">
+              <span class="rf-sec-title">盈利能力与现金流</span>
+              <span class="muted" style="font-size:10.5px;">TTM / 最新报告期</span>
+            </div>
+            <div class="rf-kv-list">
+              <div class="rf-kv-row">
+                <span class="rf-kv-lbl">销售毛利率</span>
+                <span class="rf-kv-val num">${C().fmtNum(grossMargin)}%</span>
+              </div>
+              <div class="rf-kv-row">
+                <span class="rf-kv-lbl">销售净利率</span>
+                <span class="rf-kv-val num">${C().fmtNum(netMargin)}%</span>
+              </div>
+              <div class="rf-kv-row">
+                <span class="rf-kv-lbl">经营现金流 (OCF)</span>
+                <span class="rf-kv-val num ${ocfTtm > 0 ? "up" : ocfTtm < 0 ? "dn" : ""}">${C().fmtYi(ocfTtm)}</span>
+              </div>
+              <div class="rf-kv-row">
+                <span class="rf-kv-lbl">资产负债率</span>
+                <span class="rf-kv-val num">${C().fmtNum(debtRatio)}%</span>
+              </div>
+              <div class="rf-kv-row" title="研发及运营费用占营业总收入比例">
+                <span class="rf-kv-lbl">研发及费用占比</span>
+                <span class="rf-kv-val num">${C().fmtNum(rdRatio)}%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick Jump Chips -->
+          <div class="rf-section">
+            <div class="rf-sec-hdr">
+              <span class="rf-sec-title">快捷直达 · 7维财报</span>
+            </div>
+            <div class="rf-chips-grid">
+              ${QUICK_CHIPS.map(
+                (ch) => `<button type="button" class="rf-chip-btn" data-rf-jump="${ch.id}">${esc(ch.label)}</button>`
+              ).join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const fullBtn = container.querySelector("#rf-full-jump");
+    if (fullBtn) fullBtn.onclick = () => openFull("overview");
+
+    container.querySelectorAll("[data-rf-freq]").forEach((btn) => {
+      btn.onclick = () => {
+        trendFreq = btn.dataset.rfFreq;
+        container.querySelectorAll("[data-rf-freq]").forEach((b) => b.classList.toggle("active", b === btn));
+        const host = container.querySelector("#rf-trend-host");
+        if (host) host.innerHTML = buildTrendRowsHtml();
+      };
+    });
+
+    container.querySelectorAll("[data-rf-jump]").forEach((btn) => {
+      btn.onclick = () => openFull(btn.dataset.rfJump);
+    });
+  }
+
   window.QTViews = {
     renderStockDetails,
     renderEastmoneyPanel,
@@ -7017,6 +7476,7 @@
     renderAlertStudioPage,
     renderNewTabHub,
     renderFinancialsPage,
+    renderRightFinancialsPane,
     renderSeasonalityPage,
     renderTechnicalsPage,
     renderOptionsPage,

@@ -159,10 +159,53 @@
       this.autoScaleY = true;
       this.yZoomFactor = 1.0;
       this.yPanPriceOffset = 0.0;
+      this.indicatorConfig = options.indicatorConfig ? JSON.parse(JSON.stringify(options.indicatorConfig)) : null;
       this.indicators = Object.assign(
         { ma5: true, ma10: true, ma20: true, ma60: false, boll: true, vol: !this.compact, macd: false, rsi: false },
         options.indicators || {}
       );
+      if (this.indicatorConfig && !this.compact) {
+        this._syncIndicatorsFromConfig(this.indicatorConfig);
+        if (options.indicators) {
+          ["macd", "rsi", "vol", "boll"].forEach((k) => {
+            if (options.indicators[k] === false) this.indicators[k] = false;
+          });
+        }
+      }
+
+      // Replay Multi-View Hover Sync State
+      this.syncedHoverCutTime = null;
+      this.replaySyncBlockedLabel = "";
+
+      // Dual-Axis Market Index Overlay State
+      this.indexOverlay = {
+        enabled: false,
+        code: "",
+        name: "",
+        color: "#f59e0b",
+        lineWidth: 2.0,
+        candles: [],
+        aligned: [],
+      };
+      if (options.indexOverlay && options.indexOverlay.enabled) {
+        this.indexOverlay = {
+          enabled: true,
+          code: String(options.indexOverlay.code || ""),
+          name: String(options.indexOverlay.name || options.indexOverlay.code || "大盘指数"),
+          color: options.indexOverlay.color || "#f59e0b",
+          lineWidth: Math.max(0.8, Math.min(5, Number(options.indexOverlay.lineWidth) || 2.0)),
+          candles: (options.indexOverlay.candles || []).map((b) => ({
+            time: b.time,
+            raw_time: String(b.raw_time || b.time || ""),
+            open: Number(b.open ?? b.close ?? 0),
+            high: Number(b.high ?? b.close ?? 0),
+            low: Number(b.low ?? b.close ?? 0),
+            close: Number(b.close ?? 0),
+          })),
+          aligned: [],
+        };
+      }
+      this._lastPlotLeft = 0;
 
       // Visible bar range [startIdx, endIdx] (fractional allowed for smooth pan)
       this.viewStart = 0;
@@ -287,7 +330,7 @@
       const isIntl = document.body.classList.contains("intl-polarity");
       const up = sk.customUp || (isIntl ? "#089981" : "#f23645");
       const dn = sk.customDn || (isIntl ? "#f23645" : "#089981");
-      return { ...sk, up, dn };
+      return { ...sk, up, dn, isLight: Boolean(sk.lightMode) };
     }
 
     setData(payload, preserveViewport = false) {
@@ -346,21 +389,82 @@
       this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
     }
 
+    _syncIndicatorsFromConfig(cfg) {
+      if (!cfg) return;
+      if (cfg.boll && typeof cfg.boll.enabled === "boolean") this.indicators.boll = cfg.boll.enabled;
+      if (cfg.vol && typeof cfg.vol.enabled === "boolean") this.indicators.vol = cfg.vol.enabled;
+      if (cfg.macd && typeof cfg.macd.enabled === "boolean") this.indicators.macd = cfg.macd.enabled;
+      if (cfg.rsi && typeof cfg.rsi.enabled === "boolean") this.indicators.rsi = cfg.rsi.enabled;
+      if (Array.isArray(cfg.mas)) {
+        const enabledPeriods = new Set(
+          cfg.mas.filter((m) => m && m.enabled !== false).map((m) => Math.round(Number(m.period)))
+        );
+        this.indicators.ma5 = enabledPeriods.has(5);
+        this.indicators.ma10 = enabledPeriods.has(10);
+        this.indicators.ma20 = enabledPeriods.has(20);
+        this.indicators.ma60 = enabledPeriods.has(60);
+      }
+    }
+
+    setIndicatorConfig(cfg) {
+      this.indicatorConfig = cfg ? JSON.parse(JSON.stringify(cfg)) : null;
+      if (this.indicatorConfig) {
+        this._syncIndicatorsFromConfig(this.indicatorConfig);
+      }
+      this._recomputeIndicators();
+      this.render();
+      this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
+    }
+
     _recomputeIndicators() {
       const src = this.chartType === "heikin" ? window.QTInd.heikinAshi(this.rawCandles) : this.rawCandles;
       this.plotCandles = src;
       const closes = this.rawCandles.map((c) => c.close);
       const vols = this.rawCandles.map((c) => c.volume);
+      const cfg = this.indicatorConfig;
+
+      const bollN = cfg?.boll?.n || 20;
+      const bollK = cfg?.boll?.k || 2;
+      const volMaP = cfg?.vol?.ma?.period || 5;
+      const macdFast = cfg?.macd?.fast || 12;
+      const macdSlow = cfg?.macd?.slow || 26;
+      const macdSig = cfg?.macd?.signal || 9;
+      const rsiP = cfg?.rsi?.period || 14;
+
+      const customMAs =
+        cfg && Array.isArray(cfg.mas)
+          ? cfg.mas.map((m) => {
+              const period = Math.max(1, Math.min(500, Math.round(Number(m.period) || 5)));
+              const kind = String(m.kind || "SMA").toUpperCase() === "EMA" ? "EMA" : "SMA";
+              const maFn = window.QTInd.ma
+                ? window.QTInd.ma(closes, period, kind)
+                : kind === "EMA" && window.QTInd.ema
+                ? window.QTInd.ema(closes, period)
+                : window.QTInd.sma(closes, period);
+              return {
+                ...m,
+                period,
+                kind,
+                enabled: m.enabled !== false,
+                width: Math.max(0.5, Math.min(6, Number(m.width) || 1.4)),
+                values: maFn,
+              };
+            })
+          : null;
+
       this.calc = {
         ma5: window.QTInd.sma(closes, 5),
         ma10: window.QTInd.sma(closes, 10),
         ma20: window.QTInd.sma(closes, 20),
         ma60: window.QTInd.sma(closes, 60),
-        boll: window.QTInd.boll(closes, 20, 2),
-        volMa5: window.QTInd.sma(vols, 5),
-        macd: window.QTInd.macd(closes, 12, 26, 9),
-        rsi: window.QTInd.rsi(closes, 14),
+        customMAs,
+        boll: window.QTInd.boll(closes, bollN, bollK),
+        volMa5: window.QTInd.sma(vols, volMaP),
+        macd: window.QTInd.macd(closes, macdFast, macdSlow, macdSig),
+        rsi: window.QTInd.rsi(closes, rsiP),
       };
+
+      this._alignIndexOverlay();
     }
 
     setSkin(skinId) {
@@ -377,13 +481,38 @@
 
     setIndicators(indMap) {
       this.indicators = { ...this.indicators, ...indMap };
+      if (this.indicatorConfig && indMap) {
+        if (typeof indMap.boll === "boolean" && this.indicatorConfig.boll) this.indicatorConfig.boll.enabled = indMap.boll;
+        if (typeof indMap.vol === "boolean" && this.indicatorConfig.vol) this.indicatorConfig.vol.enabled = indMap.vol;
+        if (typeof indMap.macd === "boolean" && this.indicatorConfig.macd) this.indicatorConfig.macd.enabled = indMap.macd;
+        if (typeof indMap.rsi === "boolean" && this.indicatorConfig.rsi) this.indicatorConfig.rsi.enabled = indMap.rsi;
+        if (Array.isArray(this.indicatorConfig.mas)) {
+          [5, 10, 20, 60].forEach((p) => {
+            const key = `ma${p}`;
+            if (typeof indMap[key] === "boolean") {
+              this.indicatorConfig.mas.forEach((m) => {
+                if (Math.round(Number(m.period)) === p) m.enabled = indMap[key];
+              });
+            }
+          });
+          if (this.calc && Array.isArray(this.calc.customMAs)) {
+            this.calc.customMAs.forEach((m, idx) => {
+              if (this.indicatorConfig.mas[idx]) m.enabled = this.indicatorConfig.mas[idx].enabled !== false;
+            });
+          }
+        }
+      }
       this.render();
       this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
     }
 
     setTool(tool) {
+      const prevTool = this.tool;
       this.tool = tool;
       this.canvas.style.cursor = tool === "crosshair" ? "crosshair" : "cell";
+      if (prevTool === "replay_cut" && tool !== "replay_cut" && this.opts.onReplayHoverEnd) {
+        this.opts.onReplayHoverEnd(this);
+      }
       this.render();
     }
 
@@ -412,7 +541,7 @@
         this.viewEnd = this.viewStart + newSpan;
         const g = this._layoutGeometry();
         const st = this._visibleStats();
-        this.hoverX = this._idxToX(this.hoverIdx, g.plotW);
+        this.hoverX = this._idxToX(this.hoverIdx, g);
         this.hoverY = this._priceToY(this.rawCandles[this.hoverIdx].close, st, g);
       } else {
         const rightEdge = Math.min(n + 5, this.viewEnd);
@@ -420,6 +549,9 @@
         this.viewStart = rightEdge - newSpan;
       }
       this.render();
+      if (this._hasDualAxis()) {
+        this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
+      }
     }
 
     stepCrosshair(delta = -1) {
@@ -446,7 +578,7 @@
       this.hoverIdx = nextIdx;
       const g = this._layoutGeometry();
       const st = this._visibleStats();
-      this.hoverX = this._idxToX(nextIdx, g.plotW);
+      this.hoverX = this._idxToX(nextIdx, g);
       this.hoverY = this._priceToY(this.rawCandles[nextIdx].close, st, g);
       this._updateLegend(nextIdx);
       this.render();
@@ -468,7 +600,7 @@
       }
       const g = this._layoutGeometry();
       const st = this._visibleStats();
-      this.hoverX = this._idxToX(this.hoverIdx, g.plotW);
+      this.hoverX = this._idxToX(this.hoverIdx, g);
       this.hoverY = this._priceToY(this.rawCandles[this.hoverIdx].close, st, g);
       this._updateLegend(this.hoverIdx);
       this.render();
@@ -517,6 +649,153 @@
       this.render();
     }
 
+    setSyncedHoverCut(cutTime, blockedLabel = "") {
+      this.syncedHoverCutTime = cutTime || null;
+      this.replaySyncBlockedLabel = blockedLabel || "";
+      this.render();
+    }
+
+    clearSyncedHoverCut() {
+      if (this.syncedHoverCutTime == null && !this.replaySyncBlockedLabel) return;
+      this.syncedHoverCutTime = null;
+      this.replaySyncBlockedLabel = "";
+      this.render();
+    }
+
+    setIndexOverlay(cfg) {
+      if (!cfg || !cfg.enabled) {
+        this.indexOverlay = {
+          enabled: false,
+          code: "",
+          name: "",
+          color: cfg?.color || this.indexOverlay?.color || "#f59e0b",
+          lineWidth: Number(cfg?.lineWidth || this.indexOverlay?.lineWidth || 2.0),
+          candles: [],
+          aligned: [],
+        };
+        this.render();
+        this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
+        return;
+      }
+      const normCandles = (cfg.candles || []).map((b) => ({
+        time: b.time,
+        raw_time: String(b.raw_time || b.time || ""),
+        open: Number(b.open ?? b.close ?? 0),
+        high: Number(b.high ?? b.close ?? 0),
+        low: Number(b.low ?? b.close ?? 0),
+        close: Number(b.close ?? 0),
+      }));
+      this.indexOverlay = {
+        enabled: true,
+        code: String(cfg.code || ""),
+        name: String(cfg.name || cfg.code || "大盘指数"),
+        color: cfg.color || "#f59e0b",
+        lineWidth: Math.max(0.8, Math.min(5, Number(cfg.lineWidth) || 2.0)),
+        candles: normCandles,
+        aligned: [],
+      };
+      this._alignIndexOverlay();
+      this.render();
+      this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
+    }
+
+    _hasDualAxis() {
+      return (
+        !this.compact &&
+        Boolean(this.indexOverlay && this.indexOverlay.enabled && this.indexOverlay.candles && this.indexOverlay.candles.length > 0)
+      );
+    }
+
+    _timePrecisionLen(targetStr) {
+      const tf = String(this.timeframe || "D");
+      const tLen = String(targetStr || "").trim().length;
+      if (tf === "Y" || tf === "1Y" || tLen <= 4) return 4;
+      if (tf === "M" || tLen <= 7) return 7;
+      if (tf === "D" || tf === "W" || tLen <= 10) return 10;
+      return 16;
+    }
+
+    _normTimeKey(str, prec) {
+      const s = String(str || "").trim().replace("T", " ");
+      if (!s) return "";
+      if (prec <= 4) return s.slice(0, 4);
+      if (prec <= 7) return s.slice(0, 7);
+      if (prec <= 10) return s.slice(0, 10);
+      return s.length <= 10 ? `${s} 15:00` : s.slice(0, 16);
+    }
+
+    _findBarIndexByTime(candles, cutoffTime, opts = {}) {
+      if (!candles || !candles.length || !cutoffTime) return -1;
+      const targetRaw = String(cutoffTime).trim();
+      const prec = this._timePrecisionLen(targetRaw);
+      const targetKey = this._normTimeKey(targetRaw, prec);
+      if (!targetKey) return -1;
+
+      const firstKey = this._normTimeKey(candles[0].raw_time || candles[0].time, prec);
+      const lastKey = this._normTimeKey(candles[candles.length - 1].raw_time || candles[candles.length - 1].time, prec);
+      if (opts.requireInRange && (targetKey < firstKey || targetKey > lastKey)) {
+        return -1;
+      }
+
+      let matchIdx = -1;
+      for (let i = 0; i < candles.length; i++) {
+        const cmp = this._normTimeKey(candles[i].raw_time || candles[i].time, prec);
+        if (cmp <= targetKey) matchIdx = i;
+        else break;
+      }
+      return matchIdx;
+    }
+
+    _alignIndexOverlay() {
+      if (!this.indexOverlay) return;
+      const src = this.indexOverlay.candles;
+      const bars = this.plotCandles;
+      if (!this.indexOverlay.enabled || !src || !src.length || !bars || !bars.length) {
+        this.indexOverlay.aligned = [];
+        return;
+      }
+      const tf = String(this.timeframe || "D");
+      const prec = tf === "Y" || tf === "1Y" ? 4 : tf === "M" ? 7 : tf === "D" || tf === "W" ? 10 : 16;
+      const indexed = src
+        .map((c) => ({ key: this._normTimeKey(c.raw_time || c.time, prec), bar: c }))
+        .filter((x) => x.key)
+        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      if (!indexed.length) {
+        this.indexOverlay.aligned = [];
+        return;
+      }
+      const exactMap = new Map();
+      for (let j = 0; j < indexed.length; j++) {
+        exactMap.set(indexed[j].key, indexed[j].bar);
+      }
+
+      const aligned = new Array(bars.length).fill(null);
+      for (let i = 0; i < bars.length; i++) {
+        const skey = this._normTimeKey(bars[i].raw_time || bars[i].time, prec);
+        if (!skey) continue;
+        const exact = exactMap.get(skey);
+        if (exact) {
+          aligned[i] = exact;
+          continue;
+        }
+        // Binary search for nearest preceding index bar (strictly no future lookahead)
+        let lo = 0;
+        let hi = indexed.length - 1;
+        let best = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (indexed[mid].key <= skey) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        aligned[i] = best >= 0 ? indexed[best].bar : null;
+      }
+      this.indexOverlay.aligned = aligned;
+    }
+
     getCurrentCutTime() {
       if (this.cutIndex == null || !this.fullCandles.length) return "";
       const b = this.fullCandles[Math.min(this.fullCandles.length - 1, Math.max(0, this.cutIndex))];
@@ -537,18 +816,13 @@
       return true;
     }
 
-    setBarReplayCutoffTime(cutoffTime) {
+    setBarReplayCutoffTime(cutoffTime, opts = {}) {
       if (!this.fullCandles.length || !cutoffTime) return false;
-      const target = String(cutoffTime).trim();
-      const isDateOnly = target.length <= 10;
-      let matchIdx = -1;
-      for (let i = 0; i < this.fullCandles.length; i++) {
-        const raw = String(this.fullCandles[i].raw_time || this.fullCandles[i].time || "");
-        const cmp = isDateOnly ? raw.slice(0, 10) : raw.length <= 10 ? `${raw} 15:00` : raw.slice(0, target.length);
-        if (cmp <= target) matchIdx = i;
-        else break;
+      let matchIdx = this._findBarIndexByTime(this.fullCandles, cutoffTime, opts);
+      if (matchIdx < 0) {
+        if (opts && opts.requireInRange) return false;
+        matchIdx = Math.min(this.fullCandles.length - 1, Math.max(0, Math.floor(this.fullCandles.length * 0.5)));
       }
-      if (matchIdx < 0) matchIdx = Math.min(this.fullCandles.length - 1, Math.max(0, Math.floor(this.fullCandles.length * 0.5)));
       return this.setBarReplayCutIndex(matchIdx);
     }
 
@@ -558,6 +832,11 @@
         this.cutIndex += 1;
         this.rawCandles = this.fullCandles.slice(0, this.cutIndex + 1);
         this._recomputeIndicators();
+        if (this.cutIndex >= this.viewEnd - 1) {
+          const span = Math.max(12, this.viewEnd - this.viewStart);
+          this.viewEnd = this.cutIndex + 2;
+          this.viewStart = Math.max(0, this.viewEnd - span);
+        }
         this.render();
         this._updateLegend(this.rawCandles.length - 1);
         return true;
@@ -567,6 +846,8 @@
 
     exitBarReplay() {
       this.cutIndex = null;
+      this.syncedHoverCutTime = null;
+      this.replaySyncBlockedLabel = "";
       this.rawCandles = this.fullCandles.slice();
       this._recomputeIndicators();
       this.render();
@@ -590,21 +871,36 @@
     }
 
     _layoutGeometry() {
+      const hasDualAxis = this._hasDualAxis();
+      const leftAxisW = hasDualAxis ? 66 : 0;
       const rightAxisW = this.compact ? 52 : 66;
       const bottomAxisH = this.compact ? 20 : 25;
-      const plotW = Math.max(40, this.W - rightAxisW);
+      const plotLeft = leftAxisW;
+      const plotW = Math.max(40, this.W - leftAxisW - rightAxisW);
+      const plotRight = plotLeft + plotW;
       const totalPlotH = Math.max(40, this.H - bottomAxisH);
+      this._lastPlotLeft = plotLeft;
 
-      const hasSubOsc = !this.compact && (this.indicators.macd || this.indicators.rsi);
-      const subOscH = hasSubOsc ? Math.round(totalPlotH * 0.23) : 0;
+      const hasMacd = !this.compact && Boolean(this.indicators.macd);
+      const hasRsi = !this.compact && Boolean(this.indicators.rsi);
+      const oscCount = (hasMacd ? 1 : 0) + (hasRsi ? 1 : 0);
+      const subOscH = oscCount === 2 ? Math.round(totalPlotH * 0.3) : oscCount === 1 ? Math.round(totalPlotH * 0.23) : 0;
       const mainAndVolH = totalPlotH - subOscH;
       const volH = this.indicators.vol ? Math.round(mainAndVolH * (this.compact ? 0.16 : 0.19)) : 0;
       const priceH = mainAndVolH - volH;
+      const macdTop = mainAndVolH;
+      const macdH = hasMacd ? (oscCount === 2 ? Math.floor(subOscH / 2) : subOscH) : 0;
+      const rsiTop = mainAndVolH + macdH;
+      const rsiH = hasRsi ? subOscH - macdH : 0;
 
       return {
+        hasDualAxis,
+        leftAxisW,
         rightAxisW,
         bottomAxisH,
+        plotLeft,
         plotW,
+        plotRight,
         totalPlotH,
         priceTop: 0,
         priceH,
@@ -612,18 +908,80 @@
         volH,
         oscTop: mainAndVolH,
         oscH: subOscH,
+        hasMacd,
+        hasRsi,
+        macdTop,
+        macdH,
+        rsiTop,
+        rsiH,
       };
     }
 
     _visibleStats() {
       const n = this.plotCandles.length;
-      if (!n) return { iStart: 0, iEnd: 0, minP: 0, maxP: 100, maxV: 1, baseP: 1 };
+      if (!n) return { iStart: 0, iEnd: 0, minP: 0, maxP: 100, maxV: 1, baseP: 1, dualAxis: false };
       const iStart = Math.max(0, Math.floor(this.viewStart));
       const iEnd = Math.min(n - 1, Math.ceil(this.viewEnd));
       let minP = Infinity;
       let maxP = -Infinity;
       let maxV = 1;
       const baseP = this.plotCandles[iStart] ? this.plotCandles[iStart].close : 1;
+
+      if (this._hasDualAxis()) {
+        const aligned = this.indexOverlay.aligned || [];
+        let baseIdx = iStart;
+        for (let i = iStart; i <= iEnd; i++) {
+          if (this.plotCandles[i] && this.plotCandles[i].close > 0 && aligned[i] && aligned[i].close > 0) {
+            baseIdx = i;
+            break;
+          }
+        }
+        const stockBase = Math.max(this.plotCandles[baseIdx]?.close || baseP || 1, 1e-6);
+        const indexBase = Math.max(aligned[baseIdx]?.close || this.indexOverlay.candles[0]?.close || 1, 1e-6);
+
+        let maxStockPct = 0;
+        let maxIdxPct = 0;
+        for (let i = iStart; i <= iEnd; i++) {
+          const b = this.plotCandles[i];
+          if (b) {
+            if (b.volume > maxV) maxV = b.volume;
+            const hiPct = Math.abs(((b.high - stockBase) / stockBase) * 100);
+            const loPct = Math.abs(((b.low - stockBase) / stockBase) * 100);
+            if (hiPct > maxStockPct) maxStockPct = hiPct;
+            if (loPct > maxStockPct) maxStockPct = loPct;
+            if (this.indicators.boll && this.calc.boll) {
+              const bu = this.calc.boll.up[i];
+              const bd = this.calc.boll.lo[i];
+              if (bu != null) maxStockPct = Math.max(maxStockPct, Math.abs(((bu - stockBase) / stockBase) * 100));
+              if (bd != null) maxStockPct = Math.max(maxStockPct, Math.abs(((bd - stockBase) / stockBase) * 100));
+            }
+          }
+          const ib = aligned[i];
+          if (ib && ib.close > 0) {
+            const cPct = Math.abs(((ib.close - indexBase) / indexBase) * 100);
+            if (cPct > maxIdxPct) maxIdxPct = cPct;
+          }
+        }
+        let maxAbsPct = Math.max(maxStockPct, maxIdxPct, 0.5) * 1.12;
+        if (!this.autoScaleY) {
+          maxAbsPct = Math.max(0.2, maxAbsPct * this.yZoomFactor);
+        }
+        minP = stockBase * (1 - maxAbsPct / 100);
+        maxP = stockBase * (1 + maxAbsPct / 100);
+        return {
+          iStart,
+          iEnd,
+          minP,
+          maxP,
+          maxV,
+          baseP: stockBase,
+          dualAxis: true,
+          baseIdx,
+          stockBase,
+          indexBase,
+          maxAbsPct,
+        };
+      }
 
       for (let i = iStart; i <= iEnd; i++) {
         const b = this.plotCandles[i];
@@ -652,23 +1010,27 @@
         minP = mid - half;
         maxP = mid + half;
       }
-      return { iStart, iEnd, minP, maxP, maxV, baseP };
+      return { iStart, iEnd, minP, maxP, maxV, baseP, dualAxis: false };
     }
 
-    _idxToX(idx, plotW) {
+    _idxToX(idx, plotWOrGeom) {
+      const plotLeft = typeof plotWOrGeom === "object" && plotWOrGeom ? plotWOrGeom.plotLeft || 0 : this._lastPlotLeft || 0;
+      const plotW = typeof plotWOrGeom === "object" && plotWOrGeom ? plotWOrGeom.plotW : plotWOrGeom;
       const span = Math.max(5, this.viewEnd - this.viewStart);
-      return ((idx + 0.5 - this.viewStart) / span) * plotW;
+      return plotLeft + ((idx + 0.5 - this.viewStart) / span) * plotW;
     }
 
-    _xToIdx(x, plotW) {
+    _xToIdx(x, plotWOrGeom) {
+      const plotLeft = typeof plotWOrGeom === "object" && plotWOrGeom ? plotWOrGeom.plotLeft || 0 : this._lastPlotLeft || 0;
+      const plotW = typeof plotWOrGeom === "object" && plotWOrGeom ? plotWOrGeom.plotW : plotWOrGeom;
       const span = Math.max(5, this.viewEnd - this.viewStart);
-      return Math.round((x / plotW) * span + this.viewStart - 0.5);
+      return Math.round(((x - plotLeft) / plotW) * span + this.viewStart - 0.5);
     }
 
     _priceToY(p, st, geom) {
       const top = geom.priceTop + 8;
       const h = Math.max(20, geom.priceH - 16);
-      if (this.scaleMode === "log") {
+      if (this.scaleMode === "log" && !st.dualAxis) {
         const lp = Math.log(Math.max(p, 1e-4));
         const lMin = Math.log(Math.max(st.minP, 1e-4));
         const lMax = Math.log(Math.max(st.maxP, 1e-3));
@@ -681,12 +1043,65 @@
       const top = geom.priceTop + 8;
       const h = Math.max(20, geom.priceH - 16);
       const ratio = (y - top) / h;
-      if (this.scaleMode === "log") {
+      if (this.scaleMode === "log" && !st.dualAxis) {
         const lMin = Math.log(Math.max(st.minP, 1e-4));
         const lMax = Math.log(Math.max(st.maxP, 1e-3));
         return Math.exp(lMax - ratio * (lMax - lMin));
       }
       return st.maxP - ratio * (st.maxP - st.minP);
+    }
+
+    _syncLegendOffset(g) {
+      if (!this.legendEl) return;
+      if (g && g.plotLeft > 0) {
+        this.legendEl.style.left = `${g.plotLeft + 10}px`;
+        this.legendEl.style.maxWidth = `calc(100% - ${g.plotLeft + g.rightAxisW + 20}px)`;
+      } else {
+        this.legendEl.style.left = "";
+        this.legendEl.style.maxWidth = "";
+      }
+    }
+
+    _fillRoundRect(ctx, x, y, w, h, r = 5) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.lineTo(x + w - rr, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+      ctx.lineTo(x + w, y + h - rr);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      ctx.lineTo(x + rr, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo(x, y, x + rr, y);
+      ctx.closePath();
+    }
+
+    _formatPx(p) {
+      if (!Number.isFinite(p)) return "—";
+      if (Math.abs(p) >= 1000) return p.toFixed(1);
+      if (Math.abs(p) >= 100) return p.toFixed(2);
+      return Math.abs(p) < 5 ? p.toFixed(3) : p.toFixed(2);
+    }
+
+    _formatPct(v) {
+      if (!Number.isFinite(v)) return "0.00%";
+      if (Math.abs(v) < 0.005) return "0.00%";
+      const sign = v > 0 ? "+" : "";
+      const dec = Math.abs(v) >= 100 ? 1 : 2;
+      return `${sign}${v.toFixed(dec)}%`;
+    }
+
+    _contrastText(hex) {
+      const m = String(hex || "").trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+      if (!m) return "#ffffff";
+      let h = m[1];
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      const r = parseInt(h.slice(0, 2), 16);
+      const g = parseInt(h.slice(2, 4), 16);
+      const b = parseInt(h.slice(4, 6), 16);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      return lum > 0.62 ? "#0f172a" : "#ffffff";
     }
 
     render() {
@@ -695,6 +1110,7 @@
       const sk = this.getSkin();
       const g = this._layoutGeometry();
       const st = this._visibleStats();
+      this._syncLegendOffset(g);
 
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
@@ -707,43 +1123,75 @@
       const span = Math.max(5, this.viewEnd - this.viewStart);
       const barStep = g.plotW / span;
       const candleW = Math.max(1.2, Math.min(26, barStep * 0.72));
+      const cfg = this.indicatorConfig;
 
       // 2. Grid lines (Horizontal & Vertical)
-      ctx.strokeStyle = sk.grid;
-      ctx.lineWidth = 1;
       const hSteps = this.compact ? 4 : 6;
-      for (let k = 0; k <= hSteps; k++) {
-        const p = st.minP + ((hSteps - k) / hSteps) * (st.maxP - st.minP);
-        const y = Math.round(this._priceToY(p, st, g)) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(g.plotW, y);
-        ctx.stroke();
+      const dualRatios = [1, 2 / 3, 1 / 3, 0, -1 / 3, -2 / 3, -1];
+      if (st.dualAxis) {
+        dualRatios.forEach((r) => {
+          const p = st.stockBase * (1 + (r * st.maxAbsPct) / 100);
+          const y = Math.round(this._priceToY(p, st, g)) + 0.5;
+          if (r === 0) {
+            ctx.save();
+            ctx.strokeStyle = sk.isLight ? "rgba(15, 23, 42, 0.45)" : "rgba(226, 232, 240, 0.42)";
+            ctx.lineWidth = 1.2;
+            ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ctx.moveTo(g.plotLeft, y);
+            ctx.lineTo(g.plotRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          } else {
+            ctx.strokeStyle = sk.grid;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(g.plotLeft, y);
+            ctx.lineTo(g.plotRight, y);
+            ctx.stroke();
+          }
+        });
+      } else {
+        ctx.strokeStyle = sk.grid;
+        ctx.lineWidth = 1;
+        for (let k = 0; k <= hSteps; k++) {
+          const p = st.minP + ((hSteps - k) / hSteps) * (st.maxP - st.minP);
+          const y = Math.round(this._priceToY(p, st, g)) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(g.plotLeft, y);
+          ctx.lineTo(g.plotRight, y);
+          ctx.stroke();
+        }
       }
 
+      ctx.strokeStyle = sk.grid;
+      ctx.lineWidth = 1;
       const maxXTicks = Math.max(1.6, g.plotW / 115);
-      const vStride = Math.max(6, Math.round(span / maxXTicks));
+      const minVStride = this.timeframe === "Y" || this.timeframe === "1Y" ? 1 : 6;
+      const vStride = Math.max(minVStride, Math.round(span / maxXTicks));
       for (let i = Math.floor(st.iStart / vStride) * vStride; i <= st.iEnd; i += vStride) {
         if (i < 0 || i >= n) continue;
-        const x = Math.round(this._idxToX(i, g.plotW)) + 0.5;
+        const x = Math.round(this._idxToX(i, g)) + 0.5;
+        if (x < g.plotLeft || x > g.plotRight) continue;
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, g.totalPlotH);
         ctx.stroke();
       }
 
-      // Clip to main plot region
+      // Clip to main plot region [g.plotLeft, g.plotRight]
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, 0, g.plotW, g.totalPlotH);
+      ctx.rect(g.plotLeft, 0, g.plotW, g.totalPlotH);
       ctx.clip();
 
       // 3. Selected K-Line Segment Highlight Zone (选中K线段落问AI)
       if (this.selectedSegment && n > 0) {
         const s0 = Math.max(0, Math.min(this.selectedSegment.i0, this.selectedSegment.i1));
         const s1 = Math.min(n - 1, Math.max(this.selectedSegment.i0, this.selectedSegment.i1));
-        const x0 = this._idxToX(s0, g.plotW) - barStep * 0.45;
-        const x1 = this._idxToX(s1, g.plotW) + barStep * 0.45;
+        const x0 = this._idxToX(s0, g) - barStep * 0.45;
+        const x1 = this._idxToX(s1, g) + barStep * 0.45;
         const grad = ctx.createLinearGradient(x0, 0, x1, 0);
         grad.addColorStop(0, "rgba(139, 92, 246, 0.19)");
         grad.addColorStop(1, "rgba(41, 98, 255, 0.19)");
@@ -765,12 +1213,19 @@
       // 4. Bollinger Band Shaded Channel
       if (this.indicators.boll && this.calc && this.calc.boll && n > 1) {
         const { up, mid, lo } = this.calc.boll;
+        const bc = cfg?.boll;
+        const bollUpCol = bc?.up?.color || sk.bollLine;
+        const bollUpW = Math.max(0.5, Math.min(6, Number(bc?.up?.width) || 1.1));
+        const bollMidCol = bc?.mid?.color || "rgba(247, 183, 49, 0.55)";
+        const bollMidW = Math.max(0.5, Math.min(6, Number(bc?.mid?.width) || 1.0));
+        const bollLoCol = bc?.lo?.color || sk.bollLine;
+        const bollLoW = Math.max(0.5, Math.min(6, Number(bc?.lo?.width) || 1.1));
         ctx.beginPath();
         let started = false;
         const lowerPts = [];
         for (let i = st.iStart; i <= st.iEnd; i++) {
           if (up[i] == null || lo[i] == null) continue;
-          const x = this._idxToX(i, g.plotW);
+          const x = this._idxToX(i, g);
           const yu = this._priceToY(up[i], st, g);
           const yl = this._priceToY(lo[i], st, g);
           if (!started) {
@@ -786,12 +1241,12 @@
         }
         if (started) {
           ctx.closePath();
-          ctx.fillStyle = sk.bollFill;
+          ctx.fillStyle = bc?.fill || sk.bollFill;
           ctx.fill();
         }
-        this._drawSeriesLine(ctx, up, st, g, sk.bollLine, 1.1);
-        this._drawSeriesLine(ctx, mid, st, g, "rgba(247, 183, 49, 0.55)", 1.0, [3, 3]);
-        this._drawSeriesLine(ctx, lo, st, g, sk.bollLine, 1.1);
+        this._drawSeriesLine(ctx, up, st, g, bollUpCol, bollUpW);
+        this._drawSeriesLine(ctx, mid, st, g, bollMidCol, bollMidW, [3, 3]);
+        this._drawSeriesLine(ctx, lo, st, g, bollLoCol, bollLoW);
       }
 
       // 5. Main Price Series (6 Chart Styles!)
@@ -802,7 +1257,7 @@
           let lastX = null;
           for (let i = st.iStart; i <= st.iEnd; i++) {
             const b = this.plotCandles[i];
-            const x = this._idxToX(i, g.plotW);
+            const x = this._idxToX(i, g);
             const y = this._priceToY(b.close, st, g);
             if (firstX == null) {
               firstX = x;
@@ -833,7 +1288,7 @@
           for (let i = st.iStart; i <= st.iEnd; i++) {
             const b = this.plotCandles[i];
             if (!b) continue;
-            const x = this._idxToX(i, g.plotW);
+            const x = this._idxToX(i, g);
             const yo = easeY(this._priceToY(b.open, st, g));
             const yh = easeY(this._priceToY(b.high, st, g));
             const yl = easeY(this._priceToY(b.low, st, g));
@@ -878,12 +1333,68 @@
         }
       }
 
-      // 6. Moving Averages & Compare Overlay
+      // 6. Moving Averages (Custom Configurable or Legacy MA5/10/20/60) & Overlays
       if (this.calc) {
-        if (this.indicators.ma5) this._drawSeriesLine(ctx, this.calc.ma5, st, g, sk.maColors.ma5, 1.7);
-        if (this.indicators.ma10) this._drawSeriesLine(ctx, this.calc.ma10, st, g, sk.maColors.ma10, 1.35);
-        if (this.indicators.ma20) this._drawSeriesLine(ctx, this.calc.ma20, st, g, sk.maColors.ma20, 1.35);
-        if (this.indicators.ma60) this._drawSeriesLine(ctx, this.calc.ma60, st, g, sk.maColors.ma60, 1.35);
+        if (Array.isArray(this.calc.customMAs)) {
+          const fallbackPalette = [sk.maColors.ma5, sk.maColors.ma10, sk.maColors.ma20, sk.maColors.ma60, "#a855f7", "#10b981"];
+          this.calc.customMAs.forEach((m, idx) => {
+            if (!m.enabled) return;
+            const col = m.color || fallbackPalette[idx % fallbackPalette.length];
+            const w = Math.max(0.5, Math.min(6, Number(m.width) || 1.4));
+            this._drawSeriesLine(ctx, m.values, st, g, col, w);
+          });
+        } else {
+          if (this.indicators.ma5) this._drawSeriesLine(ctx, this.calc.ma5, st, g, sk.maColors.ma5, 1.7);
+          if (this.indicators.ma10) this._drawSeriesLine(ctx, this.calc.ma10, st, g, sk.maColors.ma10, 1.35);
+          if (this.indicators.ma20) this._drawSeriesLine(ctx, this.calc.ma20, st, g, sk.maColors.ma20, 1.35);
+          if (this.indicators.ma60) this._drawSeriesLine(ctx, this.calc.ma60, st, g, sk.maColors.ma60, 1.35);
+        }
+      }
+
+      // 6B. Dual-Axis Market Index Overlay Curve (zero-centered percentage synchronized)
+      let lastVisibleIdxPt = null;
+      if (st.dualAxis && this.indexOverlay && this.indexOverlay.enabled && this.indexOverlay.aligned && this.indexOverlay.aligned.length && n > 0) {
+        const aligned = this.indexOverlay.aligned;
+        const ovColor = this.indexOverlay.color || "#f59e0b";
+        const ovWidth = Math.max(0.8, Math.min(5, Number(this.indexOverlay.lineWidth) || 2.0));
+        ctx.save();
+        ctx.beginPath();
+        let started = false;
+        for (let i = st.iStart; i <= st.iEnd; i++) {
+          const ib = aligned[i];
+          if (!ib || !(ib.close > 0)) continue;
+          const idxPct = ((ib.close - st.indexBase) / st.indexBase) * 100;
+          const mappedPrice = st.stockBase * (1 + idxPct / 100);
+          const x = this._idxToX(i, g);
+          const y = this._priceToY(mappedPrice, st, g);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+          lastVisibleIdxPt = { x, y, idxPct, close: ib.close };
+        }
+        ctx.strokeStyle = ovColor;
+        ctx.lineWidth = ovWidth;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.stroke();
+
+        if (lastVisibleIdxPt) {
+          ctx.beginPath();
+          ctx.arc(lastVisibleIdxPt.x, lastVisibleIdxPt.y, 5.2, 0, Math.PI * 2);
+          ctx.fillStyle = `${ovColor}38`;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(lastVisibleIdxPt.x, lastVisibleIdxPt.y, 2.7, 0, Math.PI * 2);
+          ctx.fillStyle = ovColor;
+          ctx.fill();
+          ctx.strokeStyle = sk.bg;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       if (this.compareCandles && this.compareCandles.length > 2 && n > 2) {
@@ -897,7 +1408,7 @@
           const ci = cLen - (n - i);
           if (ci < 0 || ci >= cLen) continue;
           const mappedP = st.baseP * (this.compareCandles[ci].close / Math.max(cBase, 1e-6));
-          const x = this._idxToX(i, g.plotW);
+          const x = this._idxToX(i, g);
           const y = this._priceToY(mappedP, st, g);
           if (!started) {
             ctx.moveTo(x, y);
@@ -923,7 +1434,7 @@
           ov.data.forEach((pt) => {
             const idx = timeMap.get(pt.time);
             if (idx == null || idx < st.iStart || idx > st.iEnd) return;
-            const x = this._idxToX(idx, g.plotW);
+            const x = this._idxToX(idx, g);
             const y = this._priceToY(pt.value, st, g);
             if (!started) {
               ctx.moveTo(x, y);
@@ -943,7 +1454,7 @@
           const idx = sig.bar_idx;
           if (idx == null || idx < st.iStart || idx > st.iEnd || !this.plotCandles[idx]) return;
           const b = this.plotCandles[idx];
-          const x = this._idxToX(idx, g.plotW);
+          const x = this._idxToX(idx, g);
           const isBuy = sig.type === "buy";
           const y = isBuy ? this._priceToY(b.low, st, g) + 14 : this._priceToY(b.high, st, g) - 14;
           ctx.fillStyle = isBuy ? "#2962ff" : "#ec407a";
@@ -972,14 +1483,14 @@
         ctx.lineWidth = 1;
         ctx.setLineDash([2, 2]);
         ctx.beginPath();
-        ctx.moveTo(0, ly);
-        ctx.lineTo(g.plotW, ly);
+        ctx.moveTo(g.plotLeft, ly);
+        ctx.lineTo(g.plotRight, ly);
         ctx.stroke();
         ctx.setLineDash([]);
 
         if (st.iEnd >= n - 1) {
-          const lx = this._idxToX(n - 1, g.plotW);
-          if (lx >= 0 && lx <= g.plotW) {
+          const lx = this._idxToX(n - 1, g);
+          if (lx >= g.plotLeft && lx <= g.plotRight) {
             ctx.beginPath();
             ctx.arc(lx, ly, this.compact ? 4.5 : 6, 0, Math.PI * 2);
             ctx.fillStyle = `${edgeCol}33`;
@@ -996,12 +1507,12 @@
         if (!al.price) return;
         const ay = Math.round(this._priceToY(al.price, st, g)) + 0.5;
         if (ay < 0 || ay > g.priceH) return;
-        ctx.strokeStyle = "#f59e0b";
+        ctx.strokeStyle = al.color || "#f59e0b";
         ctx.lineWidth = 1.1;
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
-        ctx.moveTo(0, ay);
-        ctx.lineTo(g.plotW, ay);
+        ctx.moveTo(g.plotLeft, ay);
+        ctx.lineTo(g.plotRight, ay);
         ctx.stroke();
         ctx.setLineDash([]);
       });
@@ -1013,28 +1524,31 @@
       // 10. Volume Sub-pane
       if (g.volH > 0 && n > 0) {
         ctx.strokeStyle = sk.axisBorder;
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(0, g.volTop + 0.5);
-        ctx.lineTo(g.plotW, g.volTop + 0.5);
+        ctx.moveTo(g.plotLeft, g.volTop + 0.5);
+        ctx.lineTo(g.plotRight, g.volTop + 0.5);
         ctx.stroke();
 
         for (let i = st.iStart; i <= st.iEnd; i++) {
           const b = this.rawCandles[i];
           if (!b) continue;
-          const x = this._idxToX(i, g.plotW);
+          const x = this._idxToX(i, g);
           const vh = Math.max(1, (b.volume / Math.max(st.maxV, 1)) * (g.volH - 8) * (this.introProg ?? 1));
           const isUp = b.close >= b.open;
           ctx.fillStyle = isUp ? `${sk.up}88` : `${sk.dn}88`;
           ctx.fillRect(x - candleW / 2, g.volTop + g.volH - vh, candleW, vh);
         }
-        // Volume MA5 line
-        if (this.calc && this.calc.volMa5) {
+        // Volume MA line
+        const volMaCfg = cfg?.vol?.ma;
+        const showVolMa = volMaCfg ? volMaCfg.enabled !== false : true;
+        if (showVolMa && this.calc && this.calc.volMa5) {
           ctx.beginPath();
           let started = false;
           for (let i = st.iStart; i <= st.iEnd; i++) {
             const mv = this.calc.volMa5[i];
             if (mv == null) continue;
-            const x = this._idxToX(i, g.plotW);
+            const x = this._idxToX(i, g);
             const y = g.volTop + g.volH - (mv / Math.max(st.maxV, 1)) * (g.volH - 8);
             if (!started) {
               ctx.moveTo(x, y);
@@ -1043,114 +1557,391 @@
               ctx.lineTo(x, y);
             }
           }
-          ctx.strokeStyle = "#f7b731";
-          ctx.lineWidth = 1.15;
+          ctx.strokeStyle = volMaCfg?.color || "#f7b731";
+          ctx.lineWidth = Math.max(0.5, Math.min(5, Number(volMaCfg?.width) || 1.15));
           ctx.stroke();
         }
       }
 
-      // 11. MACD / RSI Sub-pane
+      // 11. MACD & RSI Sub-panes (supports single or stacked dual oscillators)
       if (g.oscH > 0 && n > 0 && this.calc) {
-        ctx.strokeStyle = sk.axisBorder;
-        ctx.beginPath();
-        ctx.moveTo(0, g.oscTop + 0.5);
-        ctx.lineTo(g.plotW, g.oscTop + 0.5);
-        ctx.stroke();
+        if (g.hasMacd && g.macdH > 0 && this.calc.macd) {
+          ctx.strokeStyle = sk.axisBorder;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(g.plotLeft, g.macdTop + 0.5);
+          ctx.lineTo(g.plotRight, g.macdTop + 0.5);
+          ctx.stroke();
 
-        if (this.indicators.macd && this.calc.macd) {
           const { dif, dea, hist } = this.calc.macd;
           let maxAbs = 0.01;
           for (let i = st.iStart; i <= st.iEnd; i++) {
             maxAbs = Math.max(maxAbs, Math.abs(dif[i] || 0), Math.abs(dea[i] || 0), Math.abs(hist[i] || 0));
           }
-          const midY = g.oscTop + g.oscH / 2;
-          const oy = (v) => midY - (v / maxAbs) * (g.oscH * 0.42);
+          const midY = g.macdTop + g.macdH / 2;
+          const oy = (v) => midY - (v / maxAbs) * (g.macdH * 0.4);
+          ctx.strokeStyle = sk.grid;
+          ctx.beginPath();
+          ctx.moveTo(g.plotLeft, Math.round(midY) + 0.5);
+          ctx.lineTo(g.plotRight, Math.round(midY) + 0.5);
+          ctx.stroke();
+
           for (let i = st.iStart; i <= st.iEnd; i++) {
             const hv = hist[i] || 0;
-            const x = this._idxToX(i, g.plotW);
+            const x = this._idxToX(i, g);
             const yv = oy(hv);
             ctx.fillStyle = hv >= 0 ? sk.up : sk.dn;
             ctx.fillRect(x - candleW * 0.4, Math.min(midY, yv), Math.max(1.2, candleW * 0.8), Math.max(1, Math.abs(yv - midY)));
           }
-          this._drawOscLine(ctx, dif, st, g, oy, "#2962ff");
-          this._drawOscLine(ctx, dea, st, g, oy, "#f7b731");
-        } else if (this.indicators.rsi && this.calc.rsi) {
+          const mc = cfg?.macd;
+          this._drawOscLine(ctx, dif, st, g, oy, mc?.dif?.color || "#2962ff", Math.max(0.5, Math.min(5, Number(mc?.dif?.width) || 1.35)));
+          this._drawOscLine(ctx, dea, st, g, oy, mc?.dea?.color || "#f7b731", Math.max(0.5, Math.min(5, Number(mc?.dea?.width) || 1.35)));
+
+          ctx.save();
+          ctx.fillStyle = sk.text;
+          ctx.font = "10px -apple-system, Inter, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(`MACD(${mc?.fast || 12},${mc?.slow || 26},${mc?.signal || 9})`, g.plotLeft + 6, g.macdTop + 12);
+          ctx.restore();
+        }
+
+        if (g.hasRsi && g.rsiH > 0 && this.calc.rsi) {
+          ctx.strokeStyle = sk.axisBorder;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(g.plotLeft, g.rsiTop + 0.5);
+          ctx.lineTo(g.plotRight, g.rsiTop + 0.5);
+          ctx.stroke();
+
           const rsiArr = this.calc.rsi;
-          const oy = (v) => g.oscTop + g.oscH - 6 - ((v || 50) / 100) * (g.oscH - 12);
+          const oy = (v) => g.rsiTop + g.rsiH - 6 - ((v || 50) / 100) * (g.rsiH - 12);
+          ctx.save();
           ctx.strokeStyle = "rgba(139, 92, 246, 0.35)";
+          ctx.lineWidth = 1;
           ctx.setLineDash([3, 3]);
           [30, 70].forEach((lvl) => {
             ctx.beginPath();
-            ctx.moveTo(0, oy(lvl));
-            ctx.lineTo(g.plotW, oy(lvl));
+            ctx.moveTo(g.plotLeft, oy(lvl));
+            ctx.lineTo(g.plotRight, oy(lvl));
             ctx.stroke();
           });
           ctx.setLineDash([]);
-          this._drawOscLine(ctx, rsiArr, st, g, oy, "#a78bfa");
+          ctx.restore();
+          const rc = cfg?.rsi;
+          this._drawOscLine(ctx, rsiArr, st, g, oy, rc?.line?.color || "#a78bfa", Math.max(0.5, Math.min(5, Number(rc?.line?.width) || 1.4)));
+
+          ctx.save();
+          ctx.fillStyle = sk.text;
+          ctx.font = "10px -apple-system, Inter, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(`RSI(${rc?.period || 14})`, g.plotLeft + 6, g.rsiTop + 12);
+          ctx.restore();
+        }
+      }
+
+      // 11B. Replay Semi-Transparent Right-Half Hover Curtain + Multi-View Sync Preview
+      {
+        let previewIdx = null;
+        let isPrimaryHover = false;
+        if (this.tool === "replay_cut" && this.hoverIdx != null && this.rawCandles.length > 0) {
+          previewIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this.hoverIdx));
+          isPrimaryHover = true;
+        } else if (this.syncedHoverCutTime && !this.replaySyncBlockedLabel && this.rawCandles.length > 0) {
+          const matched = this._findBarIndexByTime(this.rawCandles, this.syncedHoverCutTime, { requireInRange: true });
+          if (matched >= 0) {
+            previewIdx = matched;
+            isPrimaryHover = false;
+          }
+        }
+
+        if (previewIdx != null) {
+          const cutX = Math.max(g.plotLeft, Math.min(g.plotRight, this._idxToX(previewIdx, g) + barStep * 0.5));
+          const rightW = Math.max(0, g.plotRight - cutX);
+
+          // Semi-transparent translucency veil turning right-half candles/bars semi-transparent
+          if (rightW > 0) {
+            ctx.save();
+            ctx.fillStyle = sk.isLight ? "rgba(255, 255, 255, 0.62)" : "rgba(0, 0, 0, 0.62)";
+            ctx.fillRect(cutX, g.priceTop, rightW, g.totalPlotH - g.priceTop);
+            ctx.fillStyle = sk.isLight ? "rgba(41, 98, 255, 0.07)" : "rgba(41, 98, 255, 0.08)";
+            ctx.fillRect(cutX, g.priceTop, rightW, g.totalPlotH - g.priceTop);
+            ctx.restore();
+          }
+
+          // Crisp vertical cut line with subtle glow
+          ctx.save();
+          ctx.strokeStyle = "rgba(41, 98, 255, 0.28)";
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(cutX, g.priceTop);
+          ctx.lineTo(cutX, g.totalPlotH);
+          ctx.stroke();
+
+          ctx.strokeStyle = "#2962ff";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cutX, g.priceTop);
+          ctx.lineTo(cutX, g.totalPlotH);
+          ctx.stroke();
+
+          // Top-of-line floating pill badge
+          const cutBar = this.rawCandles[previewIdx];
+          const rawCutT = String(cutBar?.raw_time || cutBar?.time || "");
+          const dispCutT =
+            this.timeframe === "Y" || this.timeframe === "1Y"
+              ? rawCutT.slice(0, 4)
+              : rawCutT.length > 16
+              ? rawCutT.slice(0, 16)
+              : rawCutT;
+          const badgeTxt = isPrimaryHover ? `✂ 从 ${dispCutT} 开始回放` : `🔗 同步剪断 ${dispCutT}`;
+          ctx.font = `600 ${this.compact ? 10 : 11}px -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
+          const tw = ctx.measureText(badgeTxt).width;
+          const badgeW = Math.ceil(tw + 18);
+          const badgeH = this.compact ? 20 : 22;
+          const bx = Math.max(g.plotLeft + 4, Math.min(g.plotRight - badgeW - 4, cutX - badgeW / 2));
+          const by = g.priceTop + 6;
+
+          this._fillRoundRect(ctx, bx, by, badgeW, badgeH, 6);
+          ctx.fillStyle = isPrimaryHover ? "rgba(41, 98, 255, 0.94)" : "rgba(15, 23, 42, 0.9)";
+          ctx.fill();
+          ctx.strokeStyle = isPrimaryHover ? "rgba(147, 197, 253, 0.65)" : "#3b82f6";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(badgeTxt, bx + badgeW / 2, by + badgeH / 2 + 0.5);
+          ctx.restore();
+        }
+
+        if (this.replaySyncBlockedLabel) {
+          ctx.save();
+          ctx.font = `600 ${this.compact ? 10 : 11}px -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
+          const bTxt = `🔒 ${this.replaySyncBlockedLabel}`;
+          const tw = ctx.measureText(bTxt).width;
+          const bw = Math.ceil(tw + 16);
+          const bh = this.compact ? 20 : 22;
+          const bx = Math.max(g.plotLeft + 6, g.plotRight - bw - 8);
+          const by = g.priceTop + 8;
+
+          this._fillRoundRect(ctx, bx, by, bw, bh, 6);
+          ctx.fillStyle = sk.isLight ? "rgba(241, 245, 249, 0.92)" : "rgba(15, 23, 42, 0.88)";
+          ctx.fill();
+          ctx.strokeStyle = sk.isLight ? "rgba(148, 163, 184, 0.7)" : "rgba(148, 163, 184, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = sk.isLight ? "#334155" : "#cbd5e1";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(bTxt, bx + 8, by + bh / 2 + 0.5);
+          ctx.restore();
         }
       }
 
       // 12. Crosshair Inside Plot
-      if (this.hoverX != null && this.hoverY != null && this.hoverX <= g.plotW && this.hoverY <= g.totalPlotH) {
+      if (
+        this.hoverX != null &&
+        this.hoverY != null &&
+        this.hoverX >= g.plotLeft &&
+        this.hoverX <= g.plotRight &&
+        this.hoverY <= g.totalPlotH
+      ) {
         ctx.strokeStyle = sk.crosshair;
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(this.hoverX + 0.5, 0);
         ctx.lineTo(this.hoverX + 0.5, g.totalPlotH);
-        ctx.moveTo(0, this.hoverY + 0.5);
-        ctx.lineTo(g.plotW, this.hoverY + 0.5);
+        ctx.moveTo(g.plotLeft, this.hoverY + 0.5);
+        ctx.lineTo(g.plotRight, this.hoverY + 0.5);
         ctx.stroke();
         ctx.setLineDash([]);
       }
 
       ctx.restore(); // end plot clip
 
-      // 13. Right Y-Axis & Bottom X-Axis
+      // 13. Left Axis (Dual-Axis Concrete Price), Right Axis (Price or %) & Bottom X-Axis
       ctx.fillStyle = sk.axisBg;
-      ctx.fillRect(g.plotW, 0, g.rightAxisW, this.H);
+      if (g.hasDualAxis) {
+        ctx.fillRect(0, 0, g.leftAxisW, this.H);
+      }
+      ctx.fillRect(g.plotRight, 0, g.rightAxisW, this.H);
       ctx.fillRect(0, g.totalPlotH, this.W, g.bottomAxisH);
 
       ctx.strokeStyle = sk.axisBorder;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(g.plotW + 0.5, 0);
-      ctx.lineTo(g.plotW + 0.5, this.H);
+      if (g.hasDualAxis) {
+        ctx.moveTo(g.plotLeft - 0.5, 0);
+        ctx.lineTo(g.plotLeft - 0.5, this.H);
+      }
+      ctx.moveTo(g.plotRight + 0.5, 0);
+      ctx.lineTo(g.plotRight + 0.5, this.H);
       ctx.moveTo(0, g.totalPlotH + 0.5);
       ctx.lineTo(this.W, g.totalPlotH + 0.5);
       ctx.stroke();
 
-      ctx.fillStyle = sk.text;
-      ctx.font = `${this.compact ? 10 : 11}px -apple-system, BlinkMacSystemFont, Inter, monospace`;
-      ctx.textAlign = "left";
-      for (let k = 0; k <= hSteps; k++) {
-        const p = st.minP + ((hSteps - k) / hSteps) * (st.maxP - st.minP);
-        const y = this._priceToY(p, st, g);
-        const txt =
-          this.scaleMode === "pct"
-            ? `${(((p - st.baseP) / Math.max(st.baseP, 1e-6)) * 100).toFixed(1)}%`
-            : p.toFixed(p >= 100 ? 2 : p < 5 ? 3 : 2);
-        ctx.fillText(txt, g.plotW + 6, y + 3.5);
-      }
+      if (st.dualAxis) {
+        // Symmetric Left (具体数额) & Right (百分比 with 0.00% exact center) Axes
+        const axisFont = `${this.compact ? 10 : 11}px -apple-system, BlinkMacSystemFont, Inter, monospace`;
+        const axisBoldFont = `bold ${this.compact ? 10 : 11}px -apple-system, Inter, monospace`;
 
-      // Current Latest Price Pill on Right Axis
-      if (n > 0) {
-        const lastB = this.rawCandles[n - 1];
-        const prevC = n >= 2 ? this.rawCandles[n - 2].close : lastB.open;
-        const ly = Math.max(10, Math.min(g.priceH - 10, this._priceToY(lastB.close, st, g)));
-        ctx.fillStyle = lastB.close >= prevC ? sk.up : sk.dn;
-        ctx.fillRect(g.plotW + 1, ly - 9, g.rightAxisW - 2, 18);
-        ctx.fillStyle = "#ffffff";
-        ctx.font = `bold ${this.compact ? 10 : 11}px -apple-system, Inter, monospace`;
-        ctx.fillText(lastB.close.toFixed(lastB.close < 5 ? 3 : 2), g.plotW + 5, ly + 4);
-      }
+        dualRatios.forEach((r) => {
+          const pctVal = r * st.maxAbsPct;
+          const pxVal = st.stockBase * (1 + pctVal / 100);
+          const y = this._priceToY(pxVal, st, g);
 
-      // Crosshair Price & Time Pills on Axes
-      if (this.hoverX != null && this.hoverY != null && this.hoverX <= g.plotW && this.hoverY <= g.priceH) {
-        const hp = this._yToPrice(this.hoverY, st, g);
-        ctx.fillStyle = "#2a3042";
-        ctx.fillRect(g.plotW + 1, this.hoverY - 9, g.rightAxisW - 2, 18);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(hp.toFixed(hp < 5 ? 3 : 2), g.plotW + 5, this.hoverY + 4);
+          if (r === 0) {
+            // Highlighted baseline price badge at exact vertical midpoint on LEFT axis
+            ctx.save();
+            ctx.fillStyle = sk.isLight ? "#e2e8f0" : "#1e293b";
+            ctx.strokeStyle = sk.isLight ? "#94a3b8" : "#475569";
+            ctx.lineWidth = 1;
+            ctx.fillRect(2, y - 8.5, g.leftAxisW - 4, 17);
+            ctx.strokeRect(2.5, y - 8, g.leftAxisW - 5, 16);
+            ctx.fillStyle = sk.textStrong;
+            ctx.font = axisBoldFont;
+            ctx.textAlign = "right";
+            ctx.fillText(this._formatPx(st.stockBase), g.plotLeft - 6, y + 3.5);
+
+            // Highlighted 0.00% badge at exact vertical midpoint on RIGHT axis
+            ctx.fillStyle = sk.isLight ? "#e2e8f0" : "#1e293b";
+            ctx.fillRect(g.plotRight + 2, y - 8.5, g.rightAxisW - 4, 17);
+            ctx.strokeRect(g.plotRight + 2.5, y - 8, g.rightAxisW - 5, 16);
+            ctx.fillStyle = sk.textStrong;
+            ctx.textAlign = "left";
+            ctx.fillText("0.00%", g.plotRight + 6, y + 3.5);
+            ctx.restore();
+          } else {
+            // Left axis: concrete stock price
+            ctx.font = axisFont;
+            ctx.textAlign = "right";
+            ctx.fillStyle = sk.text;
+            ctx.fillText(pxVal >= 0 ? this._formatPx(pxVal) : "—", g.plotLeft - 6, y + 3.5);
+
+            // Right axis: signed percentage (+ up color above center, - down color below center)
+            ctx.textAlign = "left";
+            ctx.fillStyle = pctVal > 0 ? sk.up : sk.dn;
+            ctx.fillText(this._formatPct(pctVal), g.plotRight + 6, y + 3.5);
+          }
+        });
+
+        // Latest Stock Concrete Price Pill (Left) + Latest Stock % & Index % Pills (Right)
+        if (n > 0) {
+          const lastB = this.rawCandles[n - 1];
+          const lastStockPct = ((lastB.close - st.stockBase) / st.stockBase) * 100;
+          const ly = Math.max(10, Math.min(g.priceH - 10, this._priceToY(lastB.close, st, g)));
+          const stockCol = lastStockPct >= 0 ? sk.up : sk.dn;
+
+          // Left axis: latest concrete price
+          ctx.fillStyle = stockCol;
+          ctx.fillRect(1, ly - 9, g.leftAxisW - 2, 18);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = axisBoldFont;
+          ctx.textAlign = "right";
+          ctx.fillText(this._formatPx(lastB.close), g.plotLeft - 5, ly + 4);
+
+          // Right axis: latest index % pill (anti-overlap against stock pill)
+          let idxLatestPct = null;
+          const aligned = this.indexOverlay.aligned || [];
+          for (let k = n - 1; k >= 0; k--) {
+            if (aligned[k] && aligned[k].close > 0) {
+              idxLatestPct = ((aligned[k].close - st.indexBase) / st.indexBase) * 100;
+              break;
+            }
+          }
+          if (idxLatestPct != null) {
+            let iy = Math.max(10, Math.min(g.priceH - 10, this._priceToY(st.stockBase * (1 + idxLatestPct / 100), st, g)));
+            if (Math.abs(iy - ly) < 19) {
+              iy = iy >= ly ? Math.min(g.priceH - 10, ly + 19) : Math.max(10, ly - 19);
+            }
+            const ovCol = this.indexOverlay.color || "#f59e0b";
+            ctx.fillStyle = ovCol;
+            ctx.fillRect(g.plotRight + 1, iy - 9, g.rightAxisW - 2, 18);
+            ctx.fillStyle = this._contrastText(ovCol);
+            ctx.font = axisBoldFont;
+            ctx.textAlign = "left";
+            ctx.fillText(this._formatPct(idxLatestPct), g.plotRight + 5, iy + 4);
+          }
+
+          // Right axis: latest stock % pill
+          ctx.fillStyle = stockCol;
+          ctx.fillRect(g.plotRight + 1, ly - 9, g.rightAxisW - 2, 18);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = axisBoldFont;
+          ctx.textAlign = "left";
+          ctx.fillText(this._formatPct(lastStockPct), g.plotRight + 5, ly + 4);
+        }
+
+        // Crosshair Dual-Axis Hover Pills (Concrete Price on Left + % on Right)
+        if (
+          this.hoverX != null &&
+          this.hoverY != null &&
+          this.hoverX >= g.plotLeft &&
+          this.hoverX <= g.plotRight &&
+          this.hoverY <= g.priceH
+        ) {
+          const hp = this._yToPrice(this.hoverY, st, g);
+          const hPct = ((hp - st.stockBase) / st.stockBase) * 100;
+          ctx.font = axisBoldFont;
+
+          // Left concrete price hover pill
+          ctx.fillStyle = "#2a3042";
+          ctx.fillRect(1, this.hoverY - 9, g.leftAxisW - 2, 18);
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "right";
+          ctx.fillText(hp >= 0 ? this._formatPx(hp) : "—", g.plotLeft - 5, this.hoverY + 4);
+
+          // Right % hover pill
+          ctx.fillStyle = "#2a3042";
+          ctx.fillRect(g.plotRight + 1, this.hoverY - 9, g.rightAxisW - 2, 18);
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "left";
+          ctx.fillText(this._formatPct(hPct), g.plotRight + 5, this.hoverY + 4);
+        }
+      } else {
+        // Single-Axis Right Y-Axis (Unchanged classic layout)
+        ctx.fillStyle = sk.text;
+        ctx.font = `${this.compact ? 10 : 11}px -apple-system, BlinkMacSystemFont, Inter, monospace`;
+        ctx.textAlign = "left";
+        for (let k = 0; k <= hSteps; k++) {
+          const p = st.minP + ((hSteps - k) / hSteps) * (st.maxP - st.minP);
+          const y = this._priceToY(p, st, g);
+          const txt =
+            this.scaleMode === "pct"
+              ? `${(((p - st.baseP) / Math.max(st.baseP, 1e-6)) * 100).toFixed(1)}%`
+              : p.toFixed(p >= 100 ? 2 : p < 5 ? 3 : 2);
+          ctx.fillText(txt, g.plotRight + 6, y + 3.5);
+        }
+
+        // Current Latest Price Pill on Right Axis
+        if (n > 0) {
+          const lastB = this.rawCandles[n - 1];
+          const prevC = n >= 2 ? this.rawCandles[n - 2].close : lastB.open;
+          const ly = Math.max(10, Math.min(g.priceH - 10, this._priceToY(lastB.close, st, g)));
+          ctx.fillStyle = lastB.close >= prevC ? sk.up : sk.dn;
+          ctx.fillRect(g.plotRight + 1, ly - 9, g.rightAxisW - 2, 18);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = `bold ${this.compact ? 10 : 11}px -apple-system, Inter, monospace`;
+          ctx.fillText(lastB.close.toFixed(lastB.close < 5 ? 3 : 2), g.plotRight + 5, ly + 4);
+        }
+
+        // Crosshair Price Pill on Right Axis
+        if (
+          this.hoverX != null &&
+          this.hoverY != null &&
+          this.hoverX >= g.plotLeft &&
+          this.hoverX <= g.plotRight &&
+          this.hoverY <= g.priceH
+        ) {
+          const hp = this._yToPrice(this.hoverY, st, g);
+          ctx.fillStyle = "#2a3042";
+          ctx.fillRect(g.plotRight + 1, this.hoverY - 9, g.rightAxisW - 2, 18);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(hp.toFixed(hp < 5 ? 3 : 2), g.plotRight + 5, this.hoverY + 4);
+        }
       }
 
       // Bottom Time Labels
@@ -1159,17 +1950,31 @@
       ctx.textAlign = "center";
       for (let i = Math.floor(st.iStart / vStride) * vStride; i <= st.iEnd; i += vStride) {
         if (i < 0 || i >= n) continue;
-        const x = this._idxToX(i, g.plotW);
-        if (x < 24 || x > g.plotW - 24) continue;
-        const rt = this.rawCandles[i].raw_time || "";
-        const lbl = rt.length > 10 ? rt.slice(5, 16) : rt.slice(2, 10);
+        const x = this._idxToX(i, g);
+        if (x < g.plotLeft + 24 || x > g.plotRight - 24) continue;
+        const rt = String(this.rawCandles[i].raw_time || "");
+        let lbl;
+        if (this.timeframe === "Y" || this.timeframe === "1Y") {
+          lbl = rt.slice(0, 4);
+        } else if (this.timeframe === "M") {
+          lbl = rt.slice(0, 7);
+        } else {
+          lbl = rt.length > 10 ? rt.slice(5, 16) : rt.slice(2, 10);
+        }
         ctx.fillText(lbl, x, g.totalPlotH + (this.compact ? 14 : 16));
       }
 
-      if (this.hoverIdx != null && this.rawCandles[this.hoverIdx] && this.hoverX != null && this.hoverX <= g.plotW) {
-        const hTime = this.rawCandles[this.hoverIdx].raw_time;
-        const tw = Math.max(68, hTime.length * 6.5);
-        const tx = Math.max(tw / 2, Math.min(g.plotW - tw / 2, this.hoverX));
+      if (
+        this.hoverIdx != null &&
+        this.rawCandles[this.hoverIdx] &&
+        this.hoverX != null &&
+        this.hoverX >= g.plotLeft &&
+        this.hoverX <= g.plotRight
+      ) {
+        const rawHT = String(this.rawCandles[this.hoverIdx].raw_time || "");
+        const hTime = this.timeframe === "Y" || this.timeframe === "1Y" ? rawHT.slice(0, 4) : rawHT;
+        const tw = Math.max(56, hTime.length * 6.8 + 10);
+        const tx = Math.max(g.plotLeft + tw / 2, Math.min(g.plotRight - tw / 2, this.hoverX));
         ctx.fillStyle = "#2a3042";
         ctx.fillRect(tx - tw / 2, g.totalPlotH + 2, tw, g.bottomAxisH - 4);
         ctx.fillStyle = "#ffffff";
@@ -1188,7 +1993,7 @@
       for (let i = st.iStart; i <= st.iEnd; i++) {
         const v = arr[i];
         if (v == null) continue;
-        const x = this._idxToX(i, g.plotW);
+        const x = this._idxToX(i, g);
         const y = this._priceToY(v, st, g);
         if (!started) {
           ctx.moveTo(x, y);
@@ -1203,12 +2008,13 @@
       ctx.restore();
     }
 
-    _drawOscLine(ctx, arr, st, g, oyFn, color) {
+    _drawOscLine(ctx, arr, st, g, oyFn, color, width = 1.35) {
+      ctx.save();
       ctx.beginPath();
       let started = false;
       for (let i = st.iStart; i <= st.iEnd; i++) {
         if (arr[i] == null) continue;
-        const x = this._idxToX(i, g.plotW);
+        const x = this._idxToX(i, g);
         const y = oyFn(arr[i]);
         if (!started) {
           ctx.moveTo(x, y);
@@ -1218,8 +2024,9 @@
         }
       }
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.35;
+      ctx.lineWidth = width;
       ctx.stroke();
+      ctx.restore();
     }
 
     _renderDrawing(ctx, d, st, g) {
@@ -1229,18 +2036,19 @@
         ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(g.plotW, y);
+        ctx.moveTo(g.plotLeft, y);
+        ctx.lineTo(g.plotRight, y);
         ctx.stroke();
         ctx.fillStyle = "#0284c7";
-        ctx.fillRect(g.plotW - 58, y - 9, 56, 17);
+        ctx.fillRect(g.plotRight - 58, y - 9, 56, 17);
         ctx.fillStyle = "#fff";
         ctx.font = "10.5px monospace";
-        ctx.fillText(d.p1.toFixed(2), g.plotW - 52, y + 3.5);
+        ctx.textAlign = "left";
+        ctx.fillText(d.p1.toFixed(2), g.plotRight - 52, y + 3.5);
       } else if (d.type === "trendline") {
-        const x1 = this._idxToX(d.i1, g.plotW);
+        const x1 = this._idxToX(d.i1, g);
         const y1 = this._priceToY(d.p1, st, g);
-        const x2 = this._idxToX(d.i2, g.plotW);
+        const x2 = this._idxToX(d.i2, g);
         const y2 = this._priceToY(d.p2, st, g);
         ctx.strokeStyle = "#f59e0b";
         ctx.lineWidth = 1.8;
@@ -1258,9 +2066,9 @@
           ctx.fill();
         });
       } else if (d.type === "rect" || d.type === "measure") {
-        const x1 = this._idxToX(d.i1, g.plotW);
+        const x1 = this._idxToX(d.i1, g);
         const y1 = this._priceToY(d.p1, st, g);
-        const x2 = this._idxToX(d.i2, g.plotW);
+        const x2 = this._idxToX(d.i2, g);
         const y2 = this._priceToY(d.p2, st, g);
         const rx = Math.min(x1, x2);
         const ry = Math.min(y1, y2);
@@ -1317,10 +2125,23 @@
         });
       }
       const sk = this.getSkin();
+      const g = this._layoutGeometry();
+      this._syncLegendOffset(g);
       const cls = chg >= 0 ? "up" : "dn";
       const textCol = sk.lightMode ? "#0f172a" : "#ffffff";
 
-      const tfLabels = { "1m": "1分", "5m": "5分", "15m": "15分", "30m": "30分", "60m": "1小时", D: "1日", W: "1周", M: "1月" };
+      const tfLabels = {
+        "1m": "1分",
+        "5m": "5分",
+        "15m": "15分",
+        "30m": "30分",
+        "60m": "1小时",
+        D: "1日",
+        W: "1周",
+        M: "1月",
+        Y: "1年",
+        "1Y": "1年",
+      };
       const tfTxt = tfLabels[this.timeframe] || this.timeframe;
       const volM = b.volume >= 1e8 ? `${(b.volume / 1e8).toFixed(2)}亿` : `${(b.volume / 1e4).toFixed(0)}万`;
 
@@ -1341,17 +2162,76 @@
 
       const indSpans = [];
       if (this.calc) {
-        if (this.indicators.ma5 && this.calc.ma5[i] != null)
-          indSpans.push(`<span style="color:${sk.maColors.ma5}">MA5 <b>${this.calc.ma5[i].toFixed(2)}</b></span>`);
-        if (this.indicators.ma10 && this.calc.ma10[i] != null)
-          indSpans.push(`<span style="color:${sk.maColors.ma10}">MA10 <b>${this.calc.ma10[i].toFixed(2)}</b></span>`);
-        if (this.indicators.ma20 && this.calc.ma20[i] != null)
-          indSpans.push(`<span style="color:${sk.maColors.ma20}">MA20 <b>${this.calc.ma20[i].toFixed(2)}</b></span>`);
-        if (this.indicators.boll && this.calc.boll.up[i] != null)
+        if (Array.isArray(this.calc.customMAs)) {
+          const fallbackPalette = [sk.maColors.ma5, sk.maColors.ma10, sk.maColors.ma20, sk.maColors.ma60, "#a855f7", "#10b981"];
+          this.calc.customMAs.forEach((m, idx) => {
+            if (!m.enabled || !m.values || m.values[i] == null) return;
+            const col = m.color || fallbackPalette[idx % fallbackPalette.length];
+            const prefix = m.kind === "EMA" ? "EMA" : "MA";
+            indSpans.push(`<span style="color:${col}">${prefix}${m.period} <b>${m.values[i].toFixed(2)}</b></span>`);
+          });
+        } else {
+          if (this.indicators.ma5 && this.calc.ma5[i] != null)
+            indSpans.push(`<span style="color:${sk.maColors.ma5}">MA5 <b>${this.calc.ma5[i].toFixed(2)}</b></span>`);
+          if (this.indicators.ma10 && this.calc.ma10[i] != null)
+            indSpans.push(`<span style="color:${sk.maColors.ma10}">MA10 <b>${this.calc.ma10[i].toFixed(2)}</b></span>`);
+          if (this.indicators.ma20 && this.calc.ma20[i] != null)
+            indSpans.push(`<span style="color:${sk.maColors.ma20}">MA20 <b>${this.calc.ma20[i].toFixed(2)}</b></span>`);
+          if (this.indicators.ma60 && this.calc.ma60[i] != null)
+            indSpans.push(`<span style="color:${sk.maColors.ma60}">MA60 <b>${this.calc.ma60[i].toFixed(2)}</b></span>`);
+        }
+
+        if (this.indicators.boll && this.calc.boll && this.calc.boll.up[i] != null) {
+          const bc = this.indicatorConfig?.boll;
+          const uCol = bc?.up?.color || "#60a5fa";
+          const mCol = bc?.mid?.color || "#f7b731";
+          const lCol = bc?.lo?.color || "#60a5fa";
+          const bn = bc?.n || 20;
+          const bk = bc?.k || 2;
           indSpans.push(
-            `<span style="color:#60a5fa">BOLL(${this.calc.boll.mid[i].toFixed(2)} / ${this.calc.boll.up[i].toFixed(2)} / ${this.calc.boll.lo[i].toFixed(2)})</span>`
+            `<span class="muted">BOLL(${bn},${bk}) <b style="color:${mCol}">${this.calc.boll.mid[i].toFixed(2)}</b>/<b style="color:${uCol}">${this.calc.boll.up[i].toFixed(2)}</b>/<b style="color:${lCol}">${this.calc.boll.lo[i].toFixed(2)}</b></span>`
           );
+        }
+
+        if (this.indicators.macd && this.calc.macd && this.calc.macd.dif[i] != null) {
+          const mc = this.indicatorConfig?.macd;
+          const difCol = mc?.dif?.color || "#2962ff";
+          const deaCol = mc?.dea?.color || "#f7b731";
+          const difV = this.calc.macd.dif[i];
+          const deaV = this.calc.macd.dea[i];
+          const histV = this.calc.macd.hist[i];
+          indSpans.push(
+            `<span class="muted">MACD <b style="color:${difCol}">DIF ${difV.toFixed(2)}</b> <b style="color:${deaCol}">DEA ${deaV.toFixed(2)}</b> <b class="${histV >= 0 ? "up" : "dn"}">${histV >= 0 ? "+" : ""}${histV.toFixed(2)}</b></span>`
+          );
+        }
+
+        if (this.indicators.rsi && this.calc.rsi && this.calc.rsi[i] != null) {
+          const rc = this.indicatorConfig?.rsi;
+          const rsiCol = rc?.line?.color || "#a78bfa";
+          const rsiP = rc?.period || 14;
+          indSpans.push(`<span style="color:${rsiCol}">RSI(${rsiP}) <b>${this.calc.rsi[i].toFixed(1)}</b></span>`);
+        }
       }
+
+      if (this._hasDualAxis()) {
+        const st = this._visibleStats();
+        const ib = this.indexOverlay.aligned?.[i];
+        if (st.dualAxis && ib && ib.close > 0) {
+          const idxPct = ((ib.close - st.indexBase) / st.indexBase) * 100;
+          const stockPct = ((b.close - st.stockBase) / st.stockBase) * 100;
+          const alpha = stockPct - idxPct;
+          const idxClose = ib.close >= 100 ? ib.close.toFixed(2) : ib.close.toFixed(3);
+          const idxPctStr = this._formatPct(idxPct);
+          const stockPctStr = this._formatPct(stockPct);
+          const alphaStr = this._formatPct(alpha);
+          const ovCol = this.indexOverlay.color || "#f59e0b";
+          const alphaCls = alpha >= 0 ? "up" : "dn";
+          indSpans.push(
+            `<span style="color:${ovCol};font-weight:600;">● 大盘叠加 ${this.indexOverlay.name}: ${idxClose} (${idxPctStr}) ｜ 个股 ${stockPctStr} ｜ 超额 <b class="${alphaCls}">${alphaStr}</b></span>`
+          );
+        }
+      }
+
       if (this.compareName) {
         indSpans.push(`<span style="color:#f59e0b">对比: ${this.compareName}</span>`);
       }
@@ -1398,7 +2278,8 @@
       const tStart = slice[0].raw_time;
       const tEnd = slice[slice.length - 1].raw_time;
 
-      const leftPx = Math.max(12, Math.min(this.W - 400, anchorX - 60));
+      const g = this._layoutGeometry();
+      const leftPx = Math.max(g.plotLeft + 12, Math.min(g.plotRight - 390, anchorX - 60));
       this.segCardEl.style.left = `${leftPx}px`;
       this.segCardEl.style.top = "64px";
       this.segCardEl.classList.remove("hidden");
@@ -1483,23 +2364,29 @@
 
         if (this.opts.onFocusPane) this.opts.onFocusPane(this);
 
-        // Right Y-axis vertical zoom drag
-        if (x > g.plotW) {
+        // Left or Right Y-axis vertical zoom drag
+        if (x > g.plotRight || (g.leftAxisW > 0 && x < g.plotLeft)) {
           this.dragging = { mode: "yaxis", startY: y, initZoom: this.yZoomFactor };
           this.autoScaleY = false;
           return;
         }
 
-        const idx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g.plotW)));
+        const idx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g)));
         const price = this._yToPrice(y, st, g);
 
         // Replay Cut Tool (K线剪断回放)
         if (this.tool === "replay_cut") {
+          if (!this.fullCandles.length || !this.rawCandles.length) return;
           this.cutIndex = idx;
           this.rawCandles = this.fullCandles.slice(0, idx + 1);
           this._recomputeIndicators();
+          this.syncedHoverCutTime = null;
+          this.replaySyncBlockedLabel = "";
+          if (this.opts.onReplayHoverEnd) this.opts.onReplayHoverEnd(this);
           if (this.opts.onBarReplayCut) this.opts.onBarReplayCut(idx, this.rawCandles[idx]);
           this.setTool("crosshair");
+          if (this.opts.onToolDone) this.opts.onToolDone();
+          this._updateLegend(this.rawCandles.length - 1);
           return;
         }
 
@@ -1553,9 +2440,12 @@
         if (inside) {
           this.hoverX = x;
           this.hoverY = y;
-          if (x <= g.plotW && this.rawCandles.length) {
-            this.hoverIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g.plotW)));
+          if (x >= g.plotLeft && x <= g.plotRight && this.rawCandles.length) {
+            this.hoverIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g)));
             this._updateLegend(this.hoverIdx);
+            if (this.tool === "replay_cut" && this.opts.onReplayHover) {
+              this.opts.onReplayHover(this, this.hoverIdx, this.rawCandles[this.hoverIdx]);
+            }
           }
         }
 
@@ -1590,11 +2480,11 @@
           this.yZoomFactor = Math.max(0.2, Math.min(5.0, this.dragging.initZoom * (1 + dy * 0.006)));
           this.render();
         } else if (this.dragging.mode === "segment") {
-          const curIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g.plotW)));
+          const curIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g)));
           this.selectedSegment = { i0: this.dragging.startIdx, i1: curIdx };
           this.render();
         } else if (this.dragging.mode === "draw" && this.draftDrawing) {
-          const curIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g.plotW)));
+          const curIdx = Math.max(0, Math.min(this.rawCandles.length - 1, this._xToIdx(x, g)));
           this.draftDrawing.i2 = curIdx;
           this.draftDrawing.p2 = this._yToPrice(y, st, g);
           this.render();
@@ -1613,6 +2503,9 @@
             this._startInertia();
           } else {
             this._panVel = 0;
+          }
+          if (this._hasDualAxis()) {
+            this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
           }
         } else if (mode === "segment" && this.selectedSegment) {
           const { i0, i1 } = this.selectedSegment;
@@ -1639,13 +2532,18 @@
         this.hoverX = null;
         this.hoverY = null;
         this.hoverIdx = null;
+        if (this.tool === "replay_cut" && this.opts.onReplayHoverEnd) {
+          this.opts.onReplayHoverEnd(this);
+        }
         this._updateLegend(this.rawCandles.length - 1);
         this.render();
       });
 
       this.canvas.addEventListener("dblclick", (e) => {
         const rect = this.canvas.getBoundingClientRect();
-        if (e.clientX - rect.left > this._layoutGeometry().plotW) {
+        const g = this._layoutGeometry();
+        const x = e.clientX - rect.left;
+        if (x > g.plotRight || (g.leftAxisW > 0 && x < g.plotLeft)) {
           this.resetAutoScale();
         }
       });
@@ -1656,8 +2554,8 @@
           e.preventDefault();
           const g = this._layoutGeometry();
           const rect = this.canvas.getBoundingClientRect();
-          const x = Math.max(0, Math.min(g.plotW, e.clientX - rect.left));
-          const anchorRatio = x / g.plotW;
+          const relX = Math.max(0, Math.min(g.plotW, e.clientX - rect.left - g.plotLeft));
+          const anchorRatio = relX / g.plotW;
           const span = this.viewEnd - this.viewStart;
           const factor = e.deltaY > 0 ? 1.14 : 0.88;
           const newSpan = Math.max(12, Math.min(Math.max(80, this.rawCandles.length + 25), span * factor));
@@ -1665,6 +2563,9 @@
           this.viewStart = anchorBar - anchorRatio * newSpan;
           this.viewEnd = this.viewStart + newSpan;
           this.render();
+          if (this._hasDualAxis()) {
+            this._updateLegend(this.hoverIdx != null ? this.hoverIdx : this.rawCandles.length - 1);
+          }
         },
         { passive: false }
       );

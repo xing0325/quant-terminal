@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .custom_alerts import detect_rule_conflicts
 from .engine import MarketDataEngine
 from .ocr_service import recognize_portfolio_screenshot
 
@@ -77,9 +78,40 @@ class QuantRequestHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    @staticmethod
+    def _etag_matches(if_none_match: str, etag: str) -> bool:
+        if not if_none_match:
+            return False
+        target = etag[2:] if etag.startswith("W/") else etag
+        for raw_tag in if_none_match.split(","):
+            tag = raw_tag.strip()
+            if not tag:
+                continue
+            if tag == "*":
+                return True
+            norm = tag[2:] if tag.startswith("W/") else tag
+            if norm == target:
+                return True
+        return False
+
     def _send_file(self, path: Path, set_cookie: bool = False) -> None:
-        if not path.exists() or not path.is_file():
+        try:
+            st = path.stat()
+        except OSError:
             self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if not path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        cache_ctrl = "public, max-age=86400" if path.suffix.lower() in (".mp3", ".ogg", ".wav") else "no-cache"
+        need_cookie = bool(set_cookie and self.server.access_token)
+        if not need_cookie and self._etag_matches(self.headers.get("If-None-Match", ""), etag):
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_ctrl)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
             return
         data = path.read_bytes()
         ctype, _ = mimetypes.guess_type(str(path))
@@ -99,9 +131,9 @@ class QuantRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
             self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(data)))
-        cache_ctrl = "public, max-age=86400" if path.suffix.lower() in (".mp3", ".ogg", ".wav") else "no-cache"
+        self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache_ctrl)
-        if set_cookie and self.server.access_token:
+        if need_cookie:
             self.send_header(
                 "Set-Cookie",
                 f"qt_token={self.server.access_token}; Path=/; Max-Age=2592000; SameSite=Lax",
@@ -287,13 +319,42 @@ button:hover{background:#1e53e5;}
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
+            stop_ev = getattr(eng, "_stop_event", None)
+
+            def _stream_sig() -> tuple[Any, ...]:
+                return (
+                    getattr(eng, "mode", ""),
+                    getattr(eng, "trade_date", ""),
+                    getattr(eng, "market_clock", ""),
+                    getattr(eng, "selected_code", ""),
+                    getattr(eng, "total_ticks", 0),
+                    getattr(eng, "feed_status", ""),
+                    getattr(eng, "is_paused", False),
+                    getattr(eng, "last_error", ""),
+                )
+
             try:
                 while True:
+                    if stop_ev is not None and stop_ev.is_set():
+                        return
+                    sig_before = _stream_sig()
                     snap = eng.snapshot(code=code)
                     payload = f"data: {json.dumps(snap, ensure_ascii=False, separators=(',', ':'))}\n\n"
                     self.wfile.write(payload.encode("utf-8"))
                     self.wfile.flush()
-                    time.sleep(0.4)
+                    if snap.get("mode") == "replay":
+                        time.sleep(0.4)
+                    else:
+                        deadline = time.monotonic() + 1.0
+                        while True:
+                            if stop_ev is not None and stop_ev.is_set():
+                                return
+                            if _stream_sig() != sig_before:
+                                break
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            time.sleep(min(0.2, remaining))
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return
 
@@ -460,10 +521,72 @@ button:hover{background:#1e53e5;}
             self._send_json({"ok": updated is not None, "rule": updated, "rules": eng.custom_alerts.list_rules()})
             return
 
+        if path == "/api/custom-alerts/validate":
+            try:
+                rules = body.get("rules")
+                if not isinstance(rules, list):
+                    rules = eng.custom_alerts.list_rules()
+                conflicts = detect_rule_conflicts(rules)
+                self._send_json({"ok": True, "conflicts": conflicts})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=400)
+            return
+
         if path == "/api/custom-alerts/test":
             try:
-                spec = body.get("spec")
                 clk = str(body.get("clock") or "")
+                specs = body.get("specs")
+                if isinstance(specs, list):
+                    conflicts = detect_rule_conflicts(specs)
+                    results = []
+                    for idx, item in enumerate(specs):
+                        if not isinstance(item, dict):
+                            continue
+                        rid = item.get("id", f"col_{idx}")
+                        raw_spec = item.get("spec")
+                        rname = str(
+                            item.get("name")
+                            or (raw_spec.get("name") if isinstance(raw_spec, dict) else "")
+                            or f"规则 {idx + 1}"
+                        )
+                        enabled = bool(item.get("enabled", True))
+                        if not enabled:
+                            results.append({
+                                "id": rid,
+                                "name": rname,
+                                "enabled": False,
+                                "skipped": True,
+                                "matched": False,
+                            })
+                            continue
+                        if not isinstance(raw_spec, dict):
+                            results.append({
+                                "id": rid,
+                                "name": rname,
+                                "enabled": True,
+                                "error": "缺少有效积木配置",
+                                "matched": False,
+                            })
+                            continue
+                        try:
+                            res = eng.test_custom_alert_spec(raw_spec, clock_override=clk)
+                            results.append({
+                                "id": rid,
+                                "name": rname,
+                                "enabled": True,
+                                **res,
+                            })
+                        except Exception as item_err:
+                            results.append({
+                                "id": rid,
+                                "name": rname,
+                                "enabled": True,
+                                "error": str(item_err),
+                                "matched": False,
+                            })
+                    self._send_json({"ok": True, "results": results, "conflicts": conflicts})
+                    return
+                spec = body.get("spec")
                 res = eng.test_custom_alert_spec(spec, clock_override=clk)
                 self._send_json({"ok": True, "result": res})
             except Exception as e:

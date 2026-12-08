@@ -8,8 +8,9 @@ import signal
 import sys
 import time
 
-from .config import DEFAULT_CODES, SDK_BIN64_DIR, TerminalConfig
+from .config import DEFAULT_CODES, SDK_BIN64_DIR, TerminalConfig, resolve_data_source
 from .engine import MarketDataEngine
+from .public_market_client import PublicMarketClient
 from .storage import TickStore
 from .ths_client import THSClient
 from .web_server import start_web_server
@@ -24,13 +25,24 @@ def _ensure_sdk_ld_path() -> None:
         os.execv(sys.executable, [sys.executable, "-m", "quant_terminal", *sys.argv[1:]])
 
 
-def cmd_fetch(args: argparse.Namespace) -> int:
-    _ensure_sdk_ld_path()
-    codes = [c.strip() for c in args.codes.split(",") if c.strip()] if args.codes else list(DEFAULT_CODES)
-    cfg = TerminalConfig.from_env(codes=codes)
-    store = TickStore(cfg.db_path)
+def _source_display_label(source: str) -> str:
+    if source == "ifind":
+        return "同花顺 iFinD SDK"
+    return "公开实时行情 (Tencent + Eastmoney · macOS/全平台免账号)"
 
-    with THSClient(cfg.username, cfg.password) as cli:
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    codes = [c.strip() for c in args.codes.split(",") if c.strip()] if args.codes else list(DEFAULT_CODES)
+    cfg = TerminalConfig.from_env(codes=codes, data_source=getattr(args, "source", None))
+    resolved_source = resolve_data_source(cfg)
+    if resolved_source == "ifind":
+        _ensure_sdk_ld_path()
+
+    store = TickStore(cfg.db_path)
+    client = THSClient(cfg.username, cfg.password) if resolved_source == "ifind" else PublicMarketClient()
+    print(f"[fetch] 数据通道 : {_source_display_label(resolved_source)}")
+
+    with client as cli:
         td = args.date or cli.get_latest_trading_day()
         print(f"[fetch] 目标交易日: {td} | 标的数: {len(codes)}")
         names = cli.fetch_names(codes)
@@ -52,15 +64,36 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         print("[fetch] 同步5年日K与多周期分钟K线 (5m/15m/60m)...")
         daily_map = cli.fetch_daily_bars(codes, td, lookback_days=1850)
         for c, bars in daily_map.items():
-            store.save_bars(c, "D", bars)
+            if bars:
+                store.save_bars(c, "D", bars)
         for iv, tf in ((5, "5m"), (15, "15m"), (60, "60m")):
             for c in codes:
-                store.save_bars(c, tf, cli.fetch_minute_bars(c, iv, td, lookback_days=16))
+                mb = cli.fetch_minute_bars(c, iv, td, lookback_days=16)
+                if mb:
+                    store.save_bars(c, tf, mb)
 
         print("[fetch] 同步基本面、全市场/板块热图、场内ETF热图、IPO日历与官方公告...")
-        store.save_fundamentals(td, cli.fetch_fundamentals(codes, td))
+        funda = cli.fetch_fundamentals(codes, td)
+        if funda:
+            existing_funda = store.load_all_fundamentals()
+            merged_funda = {}
+            for c, fd in funda.items():
+                prev = dict(existing_funda.get(c, {}))
+                merged = dict(prev)
+                for k, v in fd.items():
+                    if k == "roe_ttm" and prev.get("roe_ttm") not in (None, "", 0, 0.0) and resolved_source == "public":
+                        continue
+                    if v not in (None, "", 0, 0.0, [], "--"):
+                        merged[k] = v
+                    elif k not in merged:
+                        merged[k] = v
+                merged["trade_date"] = td
+                merged_funda[c] = merged
+            store.save_fundamentals(td, merged_funda)
+
         sent = cli.fetch_market_sentiment(td)
-        store.save_market_sentiment(td, sent)
+        if sent and sent.get("sectors"):
+            store.save_market_sentiment(td, sent)
         hm = cli.fetch_heatmap_snapshot(td)
         if hm and hm.get("groups"):
             store.save_heatmap_snapshot(td, hm)
@@ -71,18 +104,16 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         if ipos:
             store.save_hub_cache("ipo_calendar", ipos)
         anns = cli.fetch_announcements(codes, td, lookback_days=60)
-        store.save_announcements(anns)
+        if anns:
+            store.save_announcements(anns)
         print(
-            f"[fetch] 完成！入库 {total_ticks} 条快照，全A股 {hm.get('total_stocks', sent.get('total_stocks'))} 只，"
+            f"[fetch] 完成！入库 {total_ticks} 条快照，全A股 {hm.get('total_stocks', sent.get('total_stocks', 0))} 只，"
             f"{len(sent.get('sectors', []))} 个行业板块，{len(anns)} 条公告。"
         )
     return 0
 
 
 def cmd_serve(args: argparse.Namespace, mode: str) -> int:
-    if mode == "live":
-        _ensure_sdk_ld_path()
-
     codes = [c.strip() for c in args.codes.split(",") if c.strip()] if args.codes else list(DEFAULT_CODES)
     cfg = TerminalConfig.from_env(
         codes=codes,
@@ -90,9 +121,14 @@ def cmd_serve(args: argparse.Namespace, mode: str) -> int:
         record_live=not getattr(args, "no_record", False),
         web_host=args.host,
         web_port=args.port,
+        data_source=getattr(args, "source", None),
     )
     if args.token is not None:
         cfg.access_token = args.token
+
+    resolved_source = resolve_data_source(cfg)
+    if mode == "live" and resolved_source == "ifind":
+        _ensure_sdk_ld_path()
 
     engine = MarketDataEngine(
         config=cfg,
@@ -113,6 +149,7 @@ def cmd_serve(args: argparse.Namespace, mode: str) -> int:
     if mode == "replay":
         print(f" 回放日期 : {engine.trade_date} | 初始倍速: {engine.speed}x | 总帧数: {engine.total_frames}")
     else:
+        print(f" 数据通道 : {_source_display_label(resolved_source)}")
         print(f" 实盘轮询 : {cfg.poll_interval}s | 自动落库: {cfg.record_live}")
     print(f" AI 助手  : {'已连接 ' + cfg.llm.model if cfg.llm.enabled else '本地量化与K线形态引擎（右上角可配外部 LLM）'}")
     print(" 按 Ctrl+C 停止服务")
@@ -156,6 +193,7 @@ def main() -> int:
     p_fetch.add_argument("--codes", default="", help="逗号分隔标的代码")
     p_fetch.add_argument("--start", default="09:25:00")
     p_fetch.add_argument("--end", default="15:00:05")
+    p_fetch.add_argument("--source", choices=["auto", "public", "ifind"], default=None, help="行情数据源 (auto/public/ifind)")
 
     p_rep = sub.add_parser("replay", help="启动历史快照回放 Web 终端（适合周末与盘后复盘）")
     p_rep.add_argument("--date", default=None, help="回放日期 YYYY-MM-DD")
@@ -174,6 +212,7 @@ def main() -> int:
     p_live.add_argument("--host", default="127.0.0.1")
     p_live.add_argument("--port", type=int, default=8765)
     p_live.add_argument("--token", default=None, help="可选公网访问口令")
+    p_live.add_argument("--source", choices=["auto", "public", "ifind"], default=None, help="行情数据源 (auto/public/ifind)")
 
     sub.add_parser("status", help="查看本地已缓存的数据集")
 

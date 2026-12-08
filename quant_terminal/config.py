@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -125,6 +126,7 @@ class TerminalConfig:
     web_host: str = "127.0.0.1"
     web_port: int = 8765
     access_token: str = ""
+    data_source: str = "auto"  # "auto" | "public" | "ifind"
     llm: LLMConfig = field(default_factory=LLMConfig)
 
     @classmethod
@@ -135,11 +137,37 @@ class TerminalConfig:
             api_key=os.environ.get("LLM_API_KEY", ""),
             model=os.environ.get("LLM_MODEL", "deepseek-chat"),
         )
+        ds = kwargs.pop("data_source", None)
+        if not ds:
+            ds = os.environ.get("DATA_SOURCE", "auto").strip().lower() or "auto"
+        else:
+            ds = str(ds).strip().lower()
         return cls(
             username=os.environ.get("THS_USERNAME", ""),
             password=os.environ.get("THS_PASSWORD", ""),
             codes=codes if codes else list(DEFAULT_CODES),
             access_token=os.environ.get("ACCESS_TOKEN", ""),
+            data_source=ds,
             llm=llm,
             **kwargs,
         )
+
+
+def resolve_data_source(cfg: TerminalConfig) -> str:
+    """Resolve effective live market data source: 'ifind' or 'public'.
+
+    - Explicit 'public' or 'ifind' is honored directly.
+    - 'auto' selects 'ifind' ONLY on Linux when the iFinD SDK bin64 directory
+      exists and both username and password are configured; otherwise 'public'.
+    """
+    src = str(getattr(cfg, "data_source", "auto") or "auto").strip().lower()
+    if src in ("public", "ifind"):
+        return src
+    if (
+        sys.platform.startswith("linux")
+        and Path(SDK_BIN64_DIR).exists()
+        and bool(cfg.username)
+        and bool(cfg.password)
+    ):
+        return "ifind"
+    return "public"

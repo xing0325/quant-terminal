@@ -220,7 +220,9 @@ def describe_cond_node(node: dict[str, Any]) -> str:
             "ma5_cross_mid_up": "MA5金叉BOLL中轨",
             "ma5_cross_mid_down": "MA5死叉BOLL中轨",
             "cross_upper_up": "突破布林上轨",
+            "upper_break": "突破布林上轨",
             "cross_lower_down": "跌破布林下轨",
+            "lower_break": "跌破布林下轨",
             "touch_upper": "触及布林上轨",
             "touch_lower": "触及布林下轨",
             "squeeze_expand": "布林开口扩张",
@@ -250,7 +252,9 @@ def describe_cond_node(node: dict[str, Any]) -> str:
     elif ctype == "macd_rsi":
         sig_lbl = {
             "macd_golden": "MACD金叉",
+            "golden_cross": "MACD金叉",
             "macd_death": "MACD死叉",
+            "death_cross": "MACD死叉",
             "macd_hist_pos": "MACD红柱放大",
             "rsi_overbought": f"RSI≥{_safe_float(p.get('threshold'), 70):g}",
             "rsi_oversold": f"RSI≤{_safe_float(p.get('threshold'), 30):g}",
@@ -271,7 +275,9 @@ def describe_cond_node(node: dict[str, Any]) -> str:
     else:
         f_lbl = {
             "latest": "现价",
+            "price": "现价",
             "change_pct": "涨跌幅%",
+            "pct": "涨跌幅%",
             "amplitude_pct": "振幅%",
             "vol_ratio": "量比",
             "imbalance": "委比%",
@@ -454,7 +460,7 @@ def clean_block_spec(raw: Any) -> dict[str, Any]:
     if logic.get("kind") != "group":
         logic = {"kind": "group", "id": "root", "op": "AND", "negate": False, "children": [logic]}
     acts = raw.get("actions") if isinstance(raw.get("actions"), dict) else {}
-    return {
+    cleaned: dict[str, Any] = {
         "version": 2,
         "name": str(raw.get("name") or "自定义积木报警")[:60],
         "time_mode": "ANY" if str(raw.get("time_mode", "ALL")).upper() == "ANY" else "ALL",
@@ -467,6 +473,12 @@ def clean_block_spec(raw: Any) -> dict[str, Any]:
             "cooldown_sec": _clamp_int(acts.get("cooldown_sec"), 30, lo=2, hi=3600),
         },
     }
+    raw_pos = raw.get("canvas_pos")
+    if isinstance(raw_pos, dict) and ("x" in raw_pos or "y" in raw_pos):
+        px = round(max(0.0, min(8000.0, _safe_float(raw_pos.get("x"), 0.0))), 2)
+        py = round(max(0.0, min(8000.0, _safe_float(raw_pos.get("y"), 0.0))), 2)
+        cleaned["canvas_pos"] = {"x": px, "y": py}
+    return cleaned
 
 
 def extract_spec_codes(spec: dict[str, Any]) -> set[str]:
@@ -941,6 +953,750 @@ def evaluate_block_spec(
         "summary": summary,
         "clock_str": clock_str,
     }
+
+
+# ---- Scratch Multi-Column Rule Conflict Detector ----
+_ALL_DAY_MINS: frozenset[int] = frozenset(range(1440))
+
+_OP_NORM_MAP: dict[str, str] = {
+    ">=": ">=",
+    "gte": ">=",
+    ">": ">",
+    "gt": ">",
+    "<=": "<=",
+    "lte": "<=",
+    "<": "<",
+    "lt": "<",
+    "==": "==",
+    "eq": "==",
+    "=": "==",
+    "!=": "!=",
+    "ne": "!=",
+}
+
+_OP_INVERT_MAP: dict[str, str] = {
+    ">=": "<",
+    ">": "<=",
+    "<=": ">",
+    "<": ">=",
+    "==": "!=",
+    "!=": "==",
+}
+
+_BOLL_SIG_NORM: dict[str, str] = {
+    "upper_break": "cross_upper_up",
+    "lower_break": "cross_lower_down",
+}
+
+_BOLL_EXCLUSIVE_PAIRS: set[frozenset[str]] = {
+    frozenset(("golden_cross", "death_cross")),
+    frozenset(("ma5_cross_mid_up", "ma5_cross_mid_down")),
+    frozenset(("cross_upper_up", "cross_lower_down")),
+    frozenset(("cross_upper_up", "death_cross")),
+    frozenset(("cross_lower_down", "golden_cross")),
+    frozenset(("squeeze_expand", "squeeze_tight")),
+}
+
+_MACD_SIG_NORM: dict[str, str] = {
+    "golden_cross": "macd_golden",
+    "death_cross": "macd_death",
+}
+
+_PRICE_FIELD_NORM: dict[str, str] = {
+    "price": "latest",
+    "pct": "change_pct",
+}
+
+
+def _norm_op(op: Any, negate: bool = False) -> str:
+    base = _OP_NORM_MAP.get(str(op or ">=").strip().lower(), ">=")
+    return _OP_INVERT_MAP.get(base, base) if negate else base
+
+
+def _bounds_satisfiable(bounds: list[tuple[str, float]]) -> bool:
+    """Return True iff there exists a real number x satisfying all (op, val) constraints."""
+    lo = float("-inf")
+    lo_inc = False
+    hi = float("inf")
+    hi_inc = False
+    neq_vals: list[float] = []
+    eps = 1e-9
+
+    for op, val in bounds:
+        if op == ">=":
+            if val > lo + eps:
+                lo, lo_inc = val, True
+        elif op == ">":
+            if val > lo + eps or (abs(val - lo) <= eps and lo_inc):
+                lo, lo_inc = val, False
+        elif op == "<=":
+            if val < hi - eps:
+                hi, hi_inc = val, True
+        elif op == "<":
+            if val < hi - eps or (abs(val - hi) <= eps and hi_inc):
+                hi, hi_inc = val, False
+        elif op == "==":
+            if val > lo + eps:
+                lo, lo_inc = val, True
+            if val < hi - eps:
+                hi, hi_inc = val, True
+        elif op == "!=":
+            neq_vals.append(val)
+
+    if lo > hi + eps:
+        return False
+    if abs(lo - hi) <= eps:
+        if not (lo_inc and hi_inc):
+            return False
+        for nv in neq_vals:
+            if abs(nv - lo) <= eps:
+                return False
+    return True
+
+
+def _time_window_minutes(tw: dict[str, Any]) -> tuple[frozenset[int], str | None]:
+    """Convert a time window block to a set of active Beijing minutes [0..1439], or report impossibility."""
+    if not isinstance(tw, dict):
+        return _ALL_DAY_MINS, None
+    tp = str(tw.get("type") or "tz_range")
+    neg = bool(tw.get("negate", False))
+
+    if tp == "since_open":
+        s_raw = _safe_float(tw.get("start_min"), 0.0)
+        e_raw = _safe_float(tw.get("end_min"), 30.0)
+        if s_raw > e_raw + 1e-9:
+            return frozenset(), f"时间窗「{describe_time_window(tw)}」起始分钟({s_raw:g})大于结束分钟({e_raw:g})"
+        s_m = _clamp_int(s_raw, 0, lo=0, hi=240)
+        e_m = _clamp_int(e_raw, 30, lo=0, hi=240)
+        if neg and s_m <= 1 and e_m >= 240:
+            return frozenset(), f"时间窗「{describe_time_window(tw)}」对全交易时段取反，永不成立"
+        mins: set[int] = set()
+        for k in range(s_m, e_m + 1):
+            if k <= 120:
+                mins.add(570 + k)
+            if k >= 120:
+                mins.add(780 + (k - 120))
+        final_set = (_ALL_DAY_MINS - mins) if neg else frozenset(mins)
+        return final_set, None
+
+    if tp == "near_node":
+        b_raw = _safe_float(tw.get("before_min"), 5.0)
+        a_raw = _safe_float(tw.get("after_min"), 10.0)
+        if b_raw < 0 or a_raw < 0:
+            return frozenset(), f"时间窗「{describe_time_window(tw)}」偏移分钟不能为负"
+        node = str(tw.get("node") or "open")
+        if node == "custom":
+            hhmm = str(tw.get("custom_time") or "14:00")
+        else:
+            hhmm = MARKET_NODES.get(node, ("开盘", "09:30"))[1]
+        n_m = _parse_hhmm(hhmm)
+        b_m = _clamp_int(b_raw, 5, lo=0, hi=180)
+        a_m = _clamp_int(a_raw, 10, lo=0, hi=180)
+        raw_set = frozenset(range(max(0, n_m - b_m), min(1439, n_m + a_m) + 1))
+        final_set = (_ALL_DAY_MINS - raw_set) if neg else raw_set
+        if not final_set:
+            return frozenset(), f"时间窗「{describe_time_window(tw)}」有效区间为空"
+        return final_set, None
+
+    tz_name = str(tw.get("tz") or "Asia/Shanghai")
+    shift = 0
+    if tz_name not in ("Asia/Shanghai", "Asia/Hong_Kong"):
+        try:
+            ref_bj = datetime(2026, 6, 1, 12, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+            ref_tz = ref_bj.astimezone(ZoneInfo(tz_name))
+            bj_off = ref_bj.utcoffset()
+            tz_off = ref_tz.utcoffset()
+            if bj_off is not None and tz_off is not None:
+                shift = int(round((bj_off - tz_off).total_seconds() / 60.0))
+        except Exception:
+            shift = 0
+    s_m = _parse_hhmm(str(tw.get("start") or "09:30"))
+    e_m = _parse_hhmm(str(tw.get("end") or "15:00"))
+    if s_m <= e_m:
+        local_iter = range(s_m, e_m + 1)
+    else:
+        local_iter = list(range(s_m, 1440)) + list(range(0, e_m + 1))
+    raw_set = frozenset((m + shift) % 1440 for m in local_iter)
+    final_set = (_ALL_DAY_MINS - raw_set) if neg else raw_set
+    if not final_set:
+        return frozenset(), f"时间窗「{describe_time_window(tw)}」覆盖区间为空"
+    return final_set, None
+
+
+def _analyze_spec_time_windows(spec: dict[str, Any]) -> tuple[frozenset[int], list[str]]:
+    """Return (effective active Beijing minute set, list of self-contradiction messages)."""
+    tws = [w for w in (spec.get("time_windows") or []) if isinstance(w, dict)]
+    if not tws:
+        return _ALL_DAY_MINS, []
+
+    mode = "ANY" if str(spec.get("time_mode", "ALL")).upper() == "ANY" else "ALL"
+    errors: list[str] = []
+    sets: list[frozenset[int]] = []
+
+    for w in tws:
+        mset, err = _time_window_minutes(w)
+        if err:
+            errors.append(err)
+        sets.append(mset)
+
+    if mode == "ALL":
+        eff = _ALL_DAY_MINS
+        for s in sets:
+            eff = eff & s
+        if not eff and not errors and len(tws) >= 2:
+            descs = " 且 ".join(describe_time_window(w) for w in tws)
+            errors.append(f"多个时间窗（全部满足 AND）无交集，永远无法同时满足：{descs}")
+        return eff, errors
+
+    eff_any: set[int] = set()
+    for s in sets:
+        eff_any.update(s)
+    eff = frozenset(eff_any)
+    if not eff and not errors:
+        errors.append("所有时间窗均无有效时间区间")
+    return eff, errors
+
+
+def _canonical_cond_params(ctype: str, params: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
+    p = params or {}
+    if ctype == "price_pct":
+        fld = _PRICE_FIELD_NORM.get(str(p.get("field") or "change_pct"), str(p.get("field") or "change_pct"))
+        return (
+            ("field", fld),
+            ("op", _norm_op(p.get("op"), False)),
+            ("value", round(_safe_float(p.get("value"), 2.0), 6)),
+        )
+    if ctype == "turnover_anomaly":
+        return (
+            ("annualize_intraday", bool(p.get("annualize_intraday", True))),
+            ("lookback_days", _clamp_int(p.get("lookback_days"), 5, lo=1, hi=250)),
+            ("metric", str(p.get("metric") or "ratio")),
+            ("op", _norm_op(p.get("op"), False)),
+            ("threshold", round(_safe_float(p.get("threshold"), 2.0), 6)),
+        )
+    if ctype == "intraday_vwap_touch":
+        return (
+            ("count", _clamp_int(p.get("count"), 2, lo=1, hi=50)),
+            ("count_op", _norm_op(p.get("count_op"), False)),
+            ("mode", str(p.get("mode") or "touch")),
+            ("tolerance_pct", round(_safe_float(p.get("tolerance_pct"), 0.08), 4)),
+        )
+    if ctype == "boll_signal":
+        sig = str(p.get("signal") or "golden_cross")
+        sig = _BOLL_SIG_NORM.get(sig, sig)
+        return (
+            ("k", round(_safe_float(p.get("k"), 2.0), 2)),
+            ("n", _clamp_int(p.get("n"), 20, lo=2, hi=200)),
+            ("period", str(p.get("period") or "D")),
+            ("signal", sig),
+        )
+    if ctype == "ma_touch_cross":
+        ev = str(p.get("event") or "touch")
+        ma_n_raw = p.get("ma_n") if p.get("ma_n") is not None else p.get("n")
+        base = [
+            ("event", ev),
+            ("ma_kind", "EMA" if str(p.get("ma_kind", "SMA")).upper() == "EMA" else "SMA"),
+            ("ma_n", _clamp_int(ma_n_raw, 20, lo=1, hi=500)),
+            ("period", str(p.get("period") or "D")),
+        ]
+        if ev not in ("above", "below"):
+            base.extend([
+                ("count", _clamp_int(p.get("count"), 2, lo=1, hi=50)),
+                ("count_op", _norm_op(p.get("count_op"), False)),
+                ("window_bars", _clamp_int(p.get("window_bars"), 20, lo=1, hi=200)),
+            ])
+        return tuple(base)
+    if ctype == "macd_rsi":
+        sig = str(p.get("signal") or "macd_golden")
+        sig = _MACD_SIG_NORM.get(sig, sig)
+        out = [("period", str(p.get("period") or "D")), ("signal", sig)]
+        if sig in ("rsi_overbought", "rsi_oversold", "rsi"):
+            default_th = 70.0 if sig == "rsi_overbought" else (30.0 if sig == "rsi_oversold" else 50.0)
+            out.append(("threshold", round(_safe_float(p.get("threshold", p.get("value")), default_th), 4)))
+            if sig == "rsi":
+                out.append(("op", _norm_op(p.get("op"), False)))
+        return tuple(out)
+    if ctype == "northbound_flow":
+        return (
+            ("channel", str(p.get("channel") or "north_total")),
+            ("metric", str(p.get("metric") or "net_flow_yi")),
+            ("op", _norm_op(p.get("op"), False)),
+            ("value", round(_safe_float(p.get("value"), 50.0), 4)),
+        )
+    return tuple(sorted((str(k), str(v)) for k, v in p.items()))
+
+
+def _extract_cond_literal(node: dict[str, Any], flip_negate: bool = False) -> dict[str, Any]:
+    tgt = node.get("target") if isinstance(node.get("target"), dict) else {}
+    dom = str(tgt.get("domain") or "stock")
+    code = str(tgt.get("code") or "").strip().upper()
+    ctype = str(node.get("cond_type") or "price_pct")
+    p = node.get("params") if isinstance(node.get("params"), dict) else {}
+    neg = bool(node.get("negate", False)) ^ bool(flip_negate)
+
+    if ctype == "northbound_flow":
+        ch = str(p.get("channel") or "north_total")
+        target_key = ("northbound", ch)
+        target_label = {
+            "north_total": "北向资金",
+            "sh_connect": "沪股通",
+            "sz_connect": "深股通",
+            "south_total": "南向港股通",
+        }.get(ch, ch)
+    else:
+        target_key = (dom, code)
+        t_name = str(tgt.get("name") or "").strip()
+        target_label = f"{t_name}({code})" if (t_name and code and t_name != code) else (t_name or code or "当前标的")
+
+    canon_params = _canonical_cond_params(ctype, p)
+    sig = (target_key, ctype, canon_params)
+
+    desc_node = dict(node)
+    desc_node["negate"] = neg
+    desc = describe_cond_node(desc_node)
+
+    num_key: tuple[Any, ...] | None = None
+    num_bound: tuple[str, float] | None = None
+    dir_key: tuple[Any, ...] | None = None
+    dir_val: str | None = None
+
+    if ctype == "price_pct":
+        fld = _PRICE_FIELD_NORM.get(str(p.get("field") or "change_pct"), str(p.get("field") or "change_pct"))
+        num_key = ("price_pct", target_key, fld)
+        num_bound = (_norm_op(p.get("op"), neg), _safe_float(p.get("value"), 2.0))
+    elif ctype == "turnover_anomaly":
+        days = _clamp_int(p.get("lookback_days"), 5, lo=1, hi=250)
+        metric = str(p.get("metric") or "ratio")
+        ann = bool(p.get("annualize_intraday", True))
+        num_key = ("turnover_anomaly", target_key, days, metric, ann)
+        num_bound = (_norm_op(p.get("op"), neg), _safe_float(p.get("threshold"), 2.0))
+    elif ctype == "northbound_flow":
+        ch = str(p.get("channel") or "north_total")
+        metric = str(p.get("metric") or "net_flow_yi")
+        num_key = ("northbound_flow", ch, metric)
+        num_bound = (_norm_op(p.get("op"), neg), _safe_float(p.get("value"), 50.0))
+    elif ctype == "intraday_vwap_touch":
+        mode = str(p.get("mode") or "touch")
+        tol = round(_safe_float(p.get("tolerance_pct"), 0.08), 4)
+        num_key = ("intraday_vwap_touch", target_key, mode, tol)
+        num_bound = (_norm_op(p.get("count_op"), neg), float(_clamp_int(p.get("count"), 2, lo=1, hi=50)))
+    elif ctype == "macd_rsi":
+        per = str(p.get("period") or "D")
+        sig_raw = str(p.get("signal") or "macd_golden")
+        sig_norm = _MACD_SIG_NORM.get(sig_raw, sig_raw)
+        if sig_norm == "rsi_overbought":
+            num_key = ("macd_rsi_rsi", target_key, per)
+            num_bound = (_norm_op(">=", neg), _safe_float(p.get("threshold"), 70.0))
+        elif sig_norm == "rsi_oversold":
+            num_key = ("macd_rsi_rsi", target_key, per)
+            num_bound = (_norm_op("<=", neg), _safe_float(p.get("threshold"), 30.0))
+        elif sig_norm == "rsi":
+            num_key = ("macd_rsi_rsi", target_key, per)
+            num_bound = (_norm_op(p.get("op"), neg), _safe_float(p.get("threshold", p.get("value")), 50.0))
+        elif sig_norm in ("macd_golden", "macd_death") and not neg:
+            dir_key = ("macd_cross", target_key, per)
+            dir_val = sig_norm
+    elif ctype == "boll_signal":
+        per = str(p.get("period") or "D")
+        n = _clamp_int(p.get("n"), 20, lo=2, hi=200)
+        k = round(_safe_float(p.get("k"), 2.0), 2)
+        sig_raw = str(p.get("signal") or "golden_cross")
+        sig_norm = _BOLL_SIG_NORM.get(sig_raw, sig_raw)
+        if not neg:
+            dir_key = ("boll_signal", target_key, per, n, k)
+            dir_val = sig_norm
+    elif ctype == "ma_touch_cross":
+        per = str(p.get("period") or "D")
+        ma_kind = "EMA" if str(p.get("ma_kind", "SMA")).upper() == "EMA" else "SMA"
+        ma_n_raw = p.get("ma_n") if p.get("ma_n") is not None else p.get("n")
+        ma_n = _clamp_int(ma_n_raw, 20, lo=1, hi=500)
+        ev = str(p.get("event") or "touch")
+        if ev in ("above", "below"):
+            if not neg:
+                dir_key = ("ma_pos", target_key, per, ma_kind, ma_n)
+                dir_val = ev
+        else:
+            win = _clamp_int(p.get("window_bars"), 20, lo=1, hi=200)
+            cnt = _clamp_int(p.get("count"), 2, lo=1, hi=50)
+            c_op = _norm_op(p.get("count_op"), False)
+            num_key = ("ma_touch_cross_cnt", target_key, per, ma_kind, ma_n, ev, win)
+            num_bound = (_norm_op(p.get("count_op"), neg), float(cnt))
+            if not neg and ev in ("cross_up", "cross_down") and c_op in (">=", ">", "==") and cnt >= 1:
+                dir_key = ("ma_cross", target_key, per, ma_kind, ma_n)
+                dir_val = ev
+
+    return {
+        "negate": neg,
+        "target_key": target_key,
+        "target_label": target_label,
+        "cond_type": ctype,
+        "sig": sig,
+        "desc": desc,
+        "num_key": num_key,
+        "num_bound": num_bound,
+        "dir_key": dir_key,
+        "dir_val": dir_val,
+    }
+
+
+def _are_dir_vals_exclusive(dir_kind: str, val_a: str, val_b: str) -> bool:
+    if val_a == val_b:
+        return False
+    pair = frozenset((val_a, val_b))
+    if dir_kind == "boll_signal":
+        return pair in _BOLL_EXCLUSIVE_PAIRS
+    if dir_kind == "macd_cross":
+        return pair == frozenset(("macd_golden", "macd_death"))
+    if dir_kind == "ma_pos":
+        return pair == frozenset(("above", "below"))
+    if dir_kind == "ma_cross":
+        return pair == frozenset(("cross_up", "cross_down"))
+    return False
+
+
+def _extract_conjunctive_literals(node: dict[str, Any], flip_negate: bool = False) -> list[dict[str, Any]]:
+    """Collect all condition literals that MUST hold when this logic node evaluates to True."""
+    if not isinstance(node, dict):
+        return []
+    if node.get("kind") == "cond":
+        return [_extract_cond_literal(node, flip_negate=flip_negate)]
+    op = str(node.get("op") or "AND").upper()
+    eff_neg = bool(node.get("negate", False)) ^ bool(flip_negate)
+    children = [ch for ch in (node.get("children") or []) if isinstance(ch, dict)]
+    if op == "AND" and not eff_neg:
+        out: list[dict[str, Any]] = []
+        for ch in children:
+            out.extend(_extract_conjunctive_literals(ch, flip_negate=False))
+        return out
+    if op == "OR" and eff_neg:
+        # De Morgan: NOT(A OR B) == (NOT A) AND (NOT B)
+        out = []
+        for ch in children:
+            out.extend(_extract_conjunctive_literals(ch, flip_negate=True))
+        return out
+    return []
+
+
+def _check_conjunction_contradictions(lits: list[dict[str, Any]]) -> list[str]:
+    """Find all contradictions among a list of simultaneously-required literals."""
+    reasons: list[str] = []
+    seen_keys: set[Any] = set()
+
+    # 1. Exact X and NOT X
+    by_sig: dict[Any, dict[bool, dict[str, Any]]] = {}
+    for lit in lits:
+        slot = by_sig.setdefault(lit["sig"], {})
+        slot[lit["negate"]] = lit
+    for sig, slot in by_sig.items():
+        if True in slot and False in slot:
+            k = ("not_pair", sig)
+            if k not in seen_keys:
+                seen_keys.add(k)
+                reasons.append(f"条件「{slot[False]['desc']}」与「{slot[True]['desc']}」互为取反，无法同时成立")
+
+    # 2. Mutually impossible numeric bounds on same (target, metric/field)
+    by_num: dict[Any, list[dict[str, Any]]] = {}
+    for lit in lits:
+        if lit["num_key"] is not None and lit["num_bound"] is not None:
+            by_num.setdefault(lit["num_key"], []).append(lit)
+    for nkey, group_lits in by_num.items():
+        if len(group_lits) < 2:
+            continue
+        bounds = [x["num_bound"] for x in group_lits]
+        if not _bounds_satisfiable(bounds):
+            # Avoid double-reporting if already reported as exact X vs NOT X on 2 identical-sig items
+            if len(group_lits) == 2 and group_lits[0]["sig"] == group_lits[1]["sig"] and group_lits[0]["negate"] != group_lits[1]["negate"]:
+                continue
+            k = ("num", nkey)
+            if k not in seen_keys:
+                seen_keys.add(k)
+                sample = " 与 ".join(f"「{x['desc']}」" for x in group_lits[:3])
+                reasons.append(f"数值区间矛盾：{sample} 无法同时满足")
+
+    # 3. Mutually exclusive directional events
+    by_dir: dict[Any, list[dict[str, Any]]] = {}
+    for lit in lits:
+        if lit["dir_key"] is not None and lit["dir_val"] is not None and not lit["negate"]:
+            by_dir.setdefault(lit["dir_key"], []).append(lit)
+    for dkey, group_lits in by_dir.items():
+        if len(group_lits) < 2:
+            continue
+        dir_kind = dkey[0]
+        for i in range(len(group_lits)):
+            for j in range(i + 1, len(group_lits)):
+                la, lb = group_lits[i], group_lits[j]
+                if _are_dir_vals_exclusive(dir_kind, la["dir_val"], lb["dir_val"]):
+                    pair_key = ("dir", dkey, frozenset((la["dir_val"], lb["dir_val"])))
+                    if pair_key not in seen_keys:
+                        seen_keys.add(pair_key)
+                        reasons.append(f"方向信号矛盾：「{la['desc']}」与「{lb['desc']}」互斥")
+
+    return reasons
+
+
+def _canonical_tree_sig(node: Any) -> Any:
+    """Order-insensitive canonical signature of a logic tree for duplicate detection."""
+    if not isinstance(node, dict):
+        return None
+    if node.get("kind") == "cond":
+        lit = _extract_cond_literal(node, flip_negate=False)
+        return ("cond", lit["negate"], lit["sig"])
+    op = str(node.get("op") or "AND").upper()
+    neg = bool(node.get("negate", False))
+    ch_sigs = sorted(
+        (_canonical_tree_sig(ch) for ch in (node.get("children") or []) if isinstance(ch, dict)),
+        key=lambda x: repr(x),
+    )
+    return ("group", op, neg, tuple(ch_sigs))
+
+
+def _canonical_spec_sig(spec: dict[str, Any]) -> tuple[Any, bool]:
+    """Return (canonical signature of time windows + logic, has_any_cond)."""
+    tws = [w for w in (spec.get("time_windows") or []) if isinstance(w, dict)]
+    tw_sigs = sorted(
+        (
+            str(w.get("type") or "tz_range"),
+            bool(w.get("negate", False)),
+            str(w.get("tz") or ""),
+            str(w.get("start") or ""),
+            str(w.get("end") or ""),
+            _clamp_int(w.get("start_min"), 0, lo=0, hi=240) if w.get("type") == "since_open" else 0,
+            _clamp_int(w.get("end_min"), 30, lo=0, hi=240) if w.get("type") == "since_open" else 0,
+            str(w.get("node") or "") if w.get("type") == "near_node" else "",
+            str(w.get("custom_time") or "") if w.get("type") == "near_node" else "",
+            _clamp_int(w.get("before_min"), 5, lo=0, hi=180) if w.get("type") == "near_node" else 0,
+            _clamp_int(w.get("after_min"), 10, lo=0, hi=180) if w.get("type") == "near_node" else 0,
+        )
+        for w in tws
+    )
+
+    def has_cond(n: Any) -> bool:
+        if not isinstance(n, dict):
+            return False
+        if n.get("kind") == "cond":
+            return True
+        return any(has_cond(ch) for ch in (n.get("children") or []))
+
+    logic = spec.get("logic") if isinstance(spec.get("logic"), dict) else {}
+    tmode = "ANY" if str(spec.get("time_mode", "ALL")).upper() == "ANY" else "ALL"
+    return (tmode, tuple(tw_sigs), _canonical_tree_sig(logic)), has_cond(logic)
+
+
+def detect_rule_conflicts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detect self-contradictions, cross-column contradictions, and duplicates across enabled rules.
+
+    Each item is expected to be ``{id, name, enabled, spec}``. Disabled items (``enabled=False``)
+    are ignored. Returns a list of conflict descriptors:
+    ``[{"severity": "error"|"warn", "kind": "self_contradiction"|"cross_contradiction"|"duplicate",
+        "rule_ids": [...], "rule_names": [...], "message": "..."}]``.
+    """
+    if not isinstance(items, list):
+        return []
+
+    conflicts: list[dict[str, Any]] = []
+    active_entries: list[dict[str, Any]] = []
+
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        if not bool(item.get("enabled", True)):
+            continue
+        spec = item.get("spec")
+        if not isinstance(spec, dict):
+            if isinstance(item.get("logic"), dict):
+                spec = item
+            else:
+                continue
+
+        rid = item.get("id")
+        if rid is None:
+            rid = f"rule_{idx}"
+        rname = str(item.get("name") or spec.get("name") or f"规则 {idx + 1}").strip() or f"规则 {idx + 1}"
+
+        # 1. Time window self-contradictions
+        eff_mins, tw_errors = _analyze_spec_time_windows(spec)
+        for err in tw_errors:
+            conflicts.append({
+                "severity": "error",
+                "kind": "self_contradiction",
+                "rule_ids": [rid],
+                "rule_names": [rname],
+                "message": f"「{rname}」自相矛盾：{err}",
+            })
+
+        # 2. Logic tree self-contradictions (check every conjunctive group & XOR identical children)
+        logic = spec.get("logic") if isinstance(spec.get("logic"), dict) else None
+        seen_self_msgs: set[str] = set()
+
+        def walk_self(node: dict[str, Any], already_checked_parent: bool = False) -> None:
+            if not isinstance(node, dict) or node.get("kind") != "group":
+                return
+            op = str(node.get("op") or "AND").upper()
+            neg = bool(node.get("negate", False))
+            children = [ch for ch in (node.get("children") or []) if isinstance(ch, dict)]
+
+            is_conjunctive = (op == "AND" and not neg) or (op == "OR" and neg)
+            if is_conjunctive and not already_checked_parent:
+                lits = _extract_conjunctive_literals(node, flip_negate=False)
+                for reason in _check_conjunction_contradictions(lits):
+                    if reason not in seen_self_msgs:
+                        seen_self_msgs.add(reason)
+                        conflicts.append({
+                            "severity": "error",
+                            "kind": "self_contradiction",
+                            "rule_ids": [rid],
+                            "rule_names": [rname],
+                            "message": f"「{rname}」内部条件矛盾：{reason}",
+                        })
+            elif op == "XOR" and not neg and len(children) == 2:
+                if _canonical_tree_sig(children[0]) == _canonical_tree_sig(children[1]):
+                    reason = "异或(XOR)组中两个子条件完全相同，永远不成立"
+                    if reason not in seen_self_msgs:
+                        seen_self_msgs.add(reason)
+                        conflicts.append({
+                            "severity": "error",
+                            "kind": "self_contradiction",
+                            "rule_ids": [rid],
+                            "rule_names": [rname],
+                            "message": f"「{rname}」内部条件矛盾：{reason}",
+                        })
+
+            for ch in children:
+                if ch.get("kind") == "group":
+                    ch_op = str(ch.get("op") or "AND").upper()
+                    ch_neg = bool(ch.get("negate", False))
+                    # Positive AND inside positive AND was already flattened into parent check
+                    ch_flattened = is_conjunctive and ((op == "AND" and not neg and ch_op == "AND" and not ch_neg) or (op == "OR" and neg and ch_op == "OR" and not ch_neg))
+                    walk_self(ch, already_checked_parent=ch_flattened)
+
+        if logic is not None:
+            walk_self(logic, already_checked_parent=False)
+            root_lits = _extract_conjunctive_literals(logic, flip_negate=False)
+        else:
+            root_lits = []
+
+        spec_sig, has_cond = _canonical_spec_sig(spec)
+        active_entries.append({
+            "id": rid,
+            "name": rname,
+            "eff_mins": eff_mins,
+            "root_lits": root_lits,
+            "spec_sig": spec_sig,
+            "has_cond": has_cond,
+        })
+
+    # 3. Cross-column contradictions & duplicate detection among enabled entries
+    for i in range(len(active_entries)):
+        ea = active_entries[i]
+        for j in range(i + 1, len(active_entries)):
+            eb = active_entries[j]
+
+            # 3a. Duplicate check (identical name or identical logic signature)
+            same_name = bool(ea["name"] and ea["name"] == eb["name"])
+            same_logic = bool(ea["has_cond"] and eb["has_cond"] and ea["spec_sig"] == eb["spec_sig"])
+            if same_name or same_logic:
+                if same_name and same_logic:
+                    dup_msg = f"规则「{ea['name']}」存在重复列（名称与积木条件完全相同），建议关闭或删除其中一列"
+                elif same_logic:
+                    dup_msg = f"规则「{ea['name']}」与「{eb['name']}」的积木条件完全重复，建议关闭或合并其中一列"
+                else:
+                    dup_msg = f"规则「{ea['name']}」存在同名重复列，建议修改名称以区分"
+                conflicts.append({
+                    "severity": "warn",
+                    "kind": "duplicate",
+                    "rule_ids": [ea["id"], eb["id"]],
+                    "rule_names": [ea["name"], eb["name"]],
+                    "message": dup_msg,
+                })
+
+            # 3b. Cross-column contradictions only if time windows overlap
+            if not (ea["eff_mins"] & eb["eff_mins"]):
+                continue
+
+            lits_a = ea["root_lits"]
+            lits_b = eb["root_lits"]
+            if not lits_a or not lits_b:
+                continue
+
+            pair_seen: set[Any] = set()
+
+            # Check exact X vs NOT X across A and B
+            for la in lits_a:
+                for lb in lits_b:
+                    if la["sig"] == lb["sig"] and la["negate"] != lb["negate"]:
+                        k = ("cross_not", la["sig"])
+                        if k not in pair_seen:
+                            pair_seen.add(k)
+                            conflicts.append({
+                                "severity": "error",
+                                "kind": "cross_contradiction",
+                                "rule_ids": [ea["id"], eb["id"]],
+                                "rule_names": [ea["name"], eb["name"]],
+                                "message": f"「{ea['name']}」与「{eb['name']}」冲突：同标的「{la['desc']}」与「{lb['desc']}」互为取反",
+                            })
+
+            # Check disjoint numeric bounds across A and B (only when each side alone is satisfiable)
+            num_a: dict[Any, list[dict[str, Any]]] = {}
+            num_b: dict[Any, list[dict[str, Any]]] = {}
+            for la in lits_a:
+                if la["num_key"] is not None and la["num_bound"] is not None:
+                    num_a.setdefault(la["num_key"], []).append(la)
+            for lb in lits_b:
+                if lb["num_key"] is not None and lb["num_bound"] is not None:
+                    num_b.setdefault(lb["num_key"], []).append(lb)
+
+            for nkey in num_a.keys() & num_b.keys():
+                ba = [x["num_bound"] for x in num_a[nkey]]
+                bb = [x["num_bound"] for x in num_b[nkey]]
+                if _bounds_satisfiable(ba) and _bounds_satisfiable(bb) and not _bounds_satisfiable(ba + bb):
+                    # Skip if already reported as exact X vs NOT X
+                    if (
+                        len(num_a[nkey]) == 1
+                        and len(num_b[nkey]) == 1
+                        and num_a[nkey][0]["sig"] == num_b[nkey][0]["sig"]
+                        and num_a[nkey][0]["negate"] != num_b[nkey][0]["negate"]
+                    ):
+                        continue
+                    k = ("cross_num", nkey)
+                    if k not in pair_seen:
+                        pair_seen.add(k)
+                        la0 = num_a[nkey][0]
+                        lb0 = num_b[nkey][0]
+                        conflicts.append({
+                            "severity": "error",
+                            "kind": "cross_contradiction",
+                            "rule_ids": [ea["id"], eb["id"]],
+                            "rule_names": [ea["name"], eb["name"]],
+                            "message": f"「{ea['name']}」与「{eb['name']}」数值区间冲突：「{la0['desc']}」与「{lb0['desc']}」在重叠时段内互斥",
+                        })
+
+            # Check mutually exclusive directional signals across A and B
+            dir_a: dict[Any, list[dict[str, Any]]] = {}
+            dir_b: dict[Any, list[dict[str, Any]]] = {}
+            for la in lits_a:
+                if la["dir_key"] is not None and la["dir_val"] is not None and not la["negate"]:
+                    dir_a.setdefault(la["dir_key"], []).append(la)
+            for lb in lits_b:
+                if lb["dir_key"] is not None and lb["dir_val"] is not None and not lb["negate"]:
+                    dir_b.setdefault(lb["dir_key"], []).append(lb)
+
+            for dkey in dir_a.keys() & dir_b.keys():
+                dir_kind = dkey[0]
+                for la in dir_a[dkey]:
+                    for lb in dir_b[dkey]:
+                        if _are_dir_vals_exclusive(dir_kind, la["dir_val"], lb["dir_val"]):
+                            k = ("cross_dir", dkey, frozenset((la["dir_val"], lb["dir_val"])))
+                            if k not in pair_seen:
+                                pair_seen.add(k)
+                                conflicts.append({
+                                    "severity": "error",
+                                    "kind": "cross_contradiction",
+                                    "rule_ids": [ea["id"], eb["id"]],
+                                    "rule_names": [ea["name"], eb["name"]],
+                                    "message": f"「{ea['name']}」与「{eb['name']}」方向信号冲突：「{la['desc']}」与「{lb['desc']}」互斥",
+                                })
+
+    return conflicts
 
 
 class CustomAlertManager:

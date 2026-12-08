@@ -125,7 +125,7 @@ input, textarea, select, code, pre, .selectable {
   align-items: flex-end;
   height: 100%;
   gap: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -236,13 +236,14 @@ input, textarea, select, code, pre, .selectable {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  margin-left: 3px;
 }
 .tab-plus-btn:hover {
   background: #232834;
   color: #ffffff;
 }
 
-.chrome-spacer { flex: 0 1 8px; }
+.chrome-spacer { flex: 1 1 auto; min-width: 8px; }
 
 .chrome-right {
   display: flex;
@@ -905,7 +906,8 @@ body.is-newtab-cover #stage-left {
 .insp-pane.active {
   display: flex;
 }
-#insp-details {
+#insp-details,
+#insp-financials {
   overflow: hidden;
   padding: 0;
 }
@@ -1140,17 +1142,82 @@ body.is-newtab-cover #stage-left {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 0 6px;
-  gap: 1px;
+  overflow: visible;
+  padding: 0 8px;
+  gap: 6px;
   flex-shrink: 0;
   position: relative;
   z-index: 35;
 }
-.sc-toolbar::-webkit-scrollbar { display: none; }
-.sc-toolbar:has(.tv-popover:not(.hidden)) {
+.sc-tb-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   overflow: visible;
+}
+.sc-tb-pinned {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sc-tf-btn.tb-overflowed {
+  display: none !important;
+}
+.sc-tb-more-wrap.hidden {
+  display: none !important;
+}
+#sc-tb-more-pop {
+  padding: 6px;
+  min-width: 128px;
+}
+.sc-tb-more-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.sc-tb-more-item {
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+}
+.sc-tb-more-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+.sc-tb-more-item.active {
+  background: rgba(41, 98, 255, 0.22);
+  border-color: rgba(59, 130, 246, 0.55);
+  color: #ffffff;
+  font-weight: 600;
+}
+.sc-tool-btn.sc-alert-pill {
+  border-radius: 999px;
+  height: 24px;
+  padding: 0 10px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.52);
+  color: #f87171;
+  font-weight: 600;
+  gap: 4px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.sc-tool-btn.sc-alert-pill:hover {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.8);
 }
 
 .sc-sym-pill {
@@ -4481,6 +4548,21 @@ body.tv-light .sc-ai-flat.active,
 body.tv-light .sc-layout-flat.active {
   background: #e2e8f0;
   color: #0f172a;
+}
+body.tv-light .sc-tool-btn.sc-alert-pill {
+  background: rgba(220, 38, 38, 0.10);
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #dc2626;
+}
+body.tv-light .sc-tool-btn.sc-alert-pill:hover {
+  background: rgba(220, 38, 38, 0.18);
+  border-color: rgba(220, 38, 38, 0.72);
+  color: #b91c1c;
+}
+body.tv-light .sc-tb-more-item.active {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1d4ed8;
 }
 
 body.tv-light .sc-draw-rail,

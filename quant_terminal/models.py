@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
+_DC_KW = {"slots": True} if sys.version_info >= (3, 10) else {}
 
-@dataclass(slots=True)
+
+@dataclass(**_DC_KW)
 class OrderLevel:
     price: float
     size: float  # In shares (股) or raw reported size
@@ -15,7 +18,7 @@ class OrderLevel:
         return {"price": self.price, "size": self.size}
 
 
-@dataclass(slots=True)
+@dataclass(**_DC_KW)
 class Tick:
     code: str
     name: str
@@ -139,7 +142,7 @@ class Tick:
         }
 
 
-@dataclass(slots=True)
+@dataclass(**_DC_KW)
 class Bar1m:
     code: str
     minute: str       # YYYY-MM-DD HH:MM
@@ -166,7 +169,7 @@ class Bar1m:
         }
 
 
-@dataclass(slots=True)
+@dataclass(**_DC_KW)
 class AlertEvent:
     ts: str
     code: str

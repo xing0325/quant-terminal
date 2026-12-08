@@ -4,7 +4,7 @@ Conventions:
 - EMA seeded with v[0], alpha = 2 / (n + 1).
 - BOLL uses sample standard deviation (denominator N - 1).
 - MACD histogram = 2 * (DIF - DEA).
-- Weekly bars anchored to Monday (YYYY-MM-DD); Monthly bars anchored to 1st of month.
+- Weekly bars anchored to Monday (YYYY-MM-DD); Monthly bars anchored to 1st of month; Yearly bars anchored to Jan 1 (YYYY-01-01).
 """
 
 from __future__ import annotations
@@ -247,27 +247,42 @@ def supertrend(
 
 
 # ---------------------------------------------------------------------------
-# Timeframe Aggregation (D -> W / M, 15m -> 30m, 60m -> 2h / 4h)
+# Timeframe Aggregation (D -> W / M / Y, 15m -> 30m, 60m -> 2h / 4h)
 # ---------------------------------------------------------------------------
 def period_start_date(day_str: str, timeframe: str) -> str:
-    """Anchor weekly bar to Monday and monthly bar to 1st of month."""
-    d_part = day_str[:10]
+    """Anchor weekly bar to Monday, monthly bar to 1st of month, and yearly bar to Jan 1."""
+    d_part = str(day_str or "").strip()[:10]
+    if timeframe in ("Y", "1Y", "y", "1y"):
+        return f"{d_part[:4]}-01-01"
     y, m, d = (int(x) for x in d_part.split("-"))
-    if timeframe == "W":
+    if timeframe in ("W", "1W", "w", "1w"):
         dt = date(y, m, d)
         return (dt - timedelta(days=dt.weekday())).isoformat()
-    if timeframe == "M":
+    if timeframe in ("M", "1M"):
         return f"{y:04d}-{m:02d}-01"
     return d_part
 
 
 def aggregate_daily_bars(daily_bars: list[dict[str, Any]], timeframe: str) -> list[dict[str, Any]]:
-    """Aggregate daily OHLCV bars into Weekly ('W') or Monthly ('M') bars."""
-    if timeframe not in ("W", "M"):
+    """Aggregate daily OHLCV bars into Weekly ('W'), Monthly ('M'), or Yearly ('Y') bars."""
+    norm_tf = {
+        "W": "W",
+        "1W": "W",
+        "w": "W",
+        "1w": "W",
+        "M": "M",
+        "1M": "M",
+        "Y": "Y",
+        "1Y": "Y",
+        "y": "Y",
+        "1y": "Y",
+    }.get(timeframe, "")
+    if norm_tf not in ("W", "M", "Y"):
         return list(daily_bars)
+    ordered = sorted(daily_bars, key=lambda b: str(b.get("time", "")))
     out: list[dict[str, Any]] = []
-    for b in daily_bars:
-        key = period_start_date(b["time"], timeframe)
+    for b in ordered:
+        key = period_start_date(str(b["time"]), norm_tf)
         o, h, lo, c = float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"])
         v, amt = float(b.get("volume", 0.0)), float(b.get("amount", 0.0))
         if out and out[-1]["time"] == key:
@@ -366,8 +381,11 @@ def aggregate_60m_to_nh(bars_60m: list[dict[str, Any]], n_hours: int = 2) -> lis
 # Lightweight / Canvas Superchart Series Builder & Technical Summary
 # ---------------------------------------------------------------------------
 def _to_tv_time(bar_time: str, timeframe: str) -> Any:
-    """Convert bar_time to chart time format (YYYY-MM-DD for D/W/M, UTC+8 unix for intraday)."""
-    if timeframe in ("D", "W", "M"):
+    """Convert bar_time to chart time format (YYYY-MM-DD for D/W/M, YYYY-01-01 for Y, UTC+8 unix for intraday)."""
+    if timeframe in ("Y", "1Y", "y", "1y"):
+        s = str(bar_time or "").strip()
+        return f"{s[:4]}-01-01" if len(s) >= 4 else s[:10]
+    if timeframe in ("D", "1D", "W", "1W", "M", "1M"):
         return bar_time[:10]
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:

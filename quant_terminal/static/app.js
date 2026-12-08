@@ -63,9 +63,9 @@
       id: "cv_default",
       name: "标准三栏看盘",
       shortName: "标准看盘",
-      desc: "左侧自选 + 右侧极简盘口资金 + 底部回放控制台 + 主图单屏",
+      desc: "左侧自选 + 右侧极简盘口资金 + 主图单屏（无持久化底部条）",
       builtin: true,
-      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      docks: { top: [], bottom: [], left: ["watchlist"], right: ["orderbook"] },
       center: { grid: "1x1", panes: [{ id: "p0", module: "chart_kline", code: "FOLLOW", tf: "D" }] },
     },
     {
@@ -74,7 +74,7 @@
       shortName: "双图回放",
       desc: "主画布左右并排日线K线与1分钟分时图，同步响应回放时钟与K线剪断",
       builtin: true,
-      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      docks: { top: [], bottom: [], left: ["watchlist"], right: ["orderbook"] },
       center: {
         grid: "1x2",
         panes: [
@@ -89,7 +89,7 @@
       shortName: "2×2联播",
       desc: "四图同步回放：主标的分时 + 主标的日线 + 沪深300分时 + 贵州茅台分时",
       builtin: true,
-      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      docks: { top: [], bottom: [], left: ["watchlist"], right: ["orderbook"] },
       center: {
         grid: "2x2",
         panes: [
@@ -106,7 +106,7 @@
       shortName: "盘口复盘",
       desc: "1+2 网格主图分时搭配实时逐笔成交与异动雷达，专为盯盘复盘设计",
       builtin: true,
-      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      docks: { top: [], bottom: [], left: ["watchlist"], right: ["orderbook"] },
       center: {
         grid: "1plus2",
         panes: [
@@ -118,10 +118,14 @@
     },
   ];
 
+  const BUILTIN_VIEW_IDS = new Set(BUILTIN_CUSTOM_VIEWS.map((v) => v.id));
+
   function loadStoredCustomViews() {
     try {
       const arr = JSON.parse(localStorage.getItem("qt_custom_views_v1") || "[]");
-      return Array.isArray(arr) ? arr.filter((v) => v && v.id && v.center && v.docks) : [];
+      return Array.isArray(arr)
+        ? arr.filter((v) => v && v.id && !BUILTIN_VIEW_IDS.has(v.id) && v.center && v.docks)
+        : [];
     } catch (_) {
       return [];
     }
@@ -186,7 +190,7 @@
 
   const DEFAULT_WATCHLIST_COLUMNS = ["latest", "change", "change_pct"];
 
-  const TF_CYCLE_ORDER = ["1m", "5m", "15m", "30m", "60m", "D", "W", "M"];
+  const TF_CYCLE_ORDER = ["1m", "5m", "15m", "30m", "60m", "D", "W", "M", "Y"];
 
   const SOUND_PACKS = [
     { id: "glass", name: "晶莹玻璃 Glass", notify: "/static/sounds/glass_notify.mp3", warn: "/static/sounds/glass_warn.mp3" },
@@ -227,6 +231,7 @@
       { ma5: true, ma10: true, ma20: true, ma60: false, boll: true, vol: true, macd: false, rsi: false },
       savedPrefs.indicators || {}
     ),
+    indicatorConfig: null,
     compareActive: false,
     compareCache: null,
     scaleMode: "normal", // normal | pct | log
@@ -318,6 +323,10 @@
     serverSnapshot: null,
     barCutMode: false,
     barCutTimer: null,
+    barCutSpeed: 10,
+    barCutSourceChart: null,
+    barCutSyncedCharts: [],
+    barCutSkippedSummary: "",
     seenAlertIds: new Set(),
     sound: Object.assign({ enabled: true, pack: "glass", volume: 0.65 }, savedPrefs.sound || {}),
 
@@ -546,6 +555,7 @@
       await mountSuperchartLayout(tab);
       applyShortlistWindowUI();
       resizeAllActiveChartsSoon();
+      scheduleToolbarOverflowUpdate();
     } else {
       destroyActiveCharts();
       scView.classList.remove("active");
@@ -1017,7 +1027,7 @@
 
   function getEffectiveDocks() {
     const v = getActiveView();
-    const raw = v?.docks || { top: ["ticker_strip"], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] };
+    const raw = v?.docks || { top: [], bottom: [], left: ["watchlist"], right: ["orderbook"] };
     const docks = {
       top: [...(raw.top || [])],
       bottom: [...(raw.bottom || [])],
@@ -1167,13 +1177,11 @@
             ${
               isBarCut
                 ? `<button class="dm-rp-btn" data-rc="exit_cut" style="color:#f87171;">✕ 退出剪断</button>`
-                : `<button class="dm-rp-btn" data-rc="bar_cut" title="对当前视图内所有图表同步开启历史K线剪断回放">✂️ 多图剪断</button>`
+                : ""
             }
             <select class="dm-rp-view-sel" data-rc="view_sel" title="切换当前回放自定义视图">
               ${views.map((v) => `<option value="${esc(v.id)}" ${v.id === state.activeViewId ? "selected" : ""}>视图: ${esc(v.shortName || v.name)}</option>`).join("")}
             </select>
-            <button class="dm-rp-btn accent-outline" data-rc="new_tab_view" title="在新建标签页中打开另一个回放视图，多标签自由切换回放">＋ 多视图标签</button>
-            <button class="dm-rp-btn accent-outline" data-rc="split_view" title="启动独立同步回放分屏窗口（可拖至外接副屏），多视图同时回放">🪟 分屏多视图</button>
             <button class="dm-rp-btn" data-rc="edit_view" title="进入可视化视图编辑器修改当前回放布局">🧩 编辑</button>
           </div>
         `;
@@ -1182,13 +1190,11 @@
         if (playBtn) playBtn.onclick = () => toggleReplayPlayPause();
         const stepBtn = box.querySelector('[data-rc="step"]');
         if (stepBtn) stepBtn.onclick = () => stepReplayForward();
-        const barCutBtn = box.querySelector('[data-rc="bar_cut"]');
-        if (barCutBtn) barCutBtn.onclick = () => startQuickMultiBarReplay();
         const exitCutBtn = box.querySelector('[data-rc="exit_cut"]');
         if (exitCutBtn) exitCutBtn.onclick = () => exitAllBarReplay(true);
 
         box.querySelectorAll("[data-rc-spd]").forEach((b) => {
-          b.onclick = () => apiPost("/api/control", { action: "set_speed", speed: Number(b.dataset.rcSpd) });
+          b.onclick = () => setReplaySpeed(Number(b.dataset.rcSpd));
         });
         box.querySelectorAll("[data-rc-seek]").forEach((b) => {
           b.onclick = () => {
@@ -1200,37 +1206,12 @@
           track.onclick = (e) => {
             const rect = track.getBoundingClientRect();
             const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-            if (state.barCutMode && state.primaryChart) {
-              const idx = Math.floor(ratio * Math.max(1, state.primaryChart.fullCandles.length - 1));
-              state.primaryChart.setBarReplayCutIndex(idx);
-              syncAllSubChartsToPrimaryCut(true);
-              updateReplayStripUI();
-            } else {
-              apiPost("/api/control", { action: "seek_pct", pct: ratio * 100 }).then(() => reloadActiveIntradayCharts(true));
-            }
+            seekReplayByPct(ratio * 100);
           };
         }
         const vsel = box.querySelector('[data-rc="view_sel"]');
         if (vsel) {
           vsel.onchange = (e) => applyCustomView(e.target.value, { enterReplay: true });
-        }
-        const ntBtn = box.querySelector('[data-rc="new_tab_view"]');
-        if (ntBtn) {
-          ntBtn.onclick = () => {
-            const list = getAllViews();
-            const curI = list.findIndex((v) => v.id === state.activeViewId);
-            const nextV = list[(curI + 1) % list.length] || list[0];
-            applyCustomView(nextV.id, { newTab: true, enterReplay: true });
-          };
-        }
-        const spBtn = box.querySelector('[data-rc="split_view"]');
-        if (spBtn) {
-          spBtn.onclick = () => {
-            const list = getAllViews();
-            const curI = list.findIndex((v) => v.id === state.activeViewId);
-            const nextV = list[(curI + 1) % list.length] || list[0];
-            openSplitScreenClone(nextV.id);
-          };
         }
         const edBtn = box.querySelector('[data-rc="edit_view"]');
         if (edBtn) edBtn.onclick = () => openViewEditorTab(state.activeViewId);
@@ -1645,11 +1626,12 @@
         } else if (["orderbook", "full_details", "ai_chat", "memo"].includes(activeKey) && inspSec) {
           cfg.body.appendChild(inspSec);
           const paneMap = { orderbook: "details", full_details: "full_details", ai_chat: "ai", memo: "memo" };
-          const targetPane = paneMap[activeKey] || "details";
+          const targetPane = activeKey === "orderbook" && state.activePane ? state.activePane : (paneMap[activeKey] || "details");
           state.activePane = targetPane;
           $$("#inspector-section .insp-pane").forEach((p) => p.classList.toggle("active", p.id === `insp-${targetPane}`));
           if (targetPane === "details") refreshRightEastmoney();
           if (targetPane === "full_details") refreshRightFullDetails();
+          if (targetPane === "financials") refreshRightFinancials();
         } else {
           mountDynamicModuleInto(cfg.body, activeKey, cfg.orient, "dock");
         }
@@ -1689,6 +1671,7 @@
 
     updateReplayStripUI();
     resizeAllActiveChartsSoon();
+    scheduleToolbarOverflowUpdate();
   }
 
   function refreshLiveModules(snap) {
@@ -1705,50 +1688,241 @@
   }
 
   /* ========================================================================
-     2C. MULTI-VIEW SYNCHRONIZED REPLAY CONTROLS
+     2C. MULTI-VIEW SYNCHRONIZED REPLAY CONTROLS (SMART TF-AWARE + MODAL)
      ======================================================================== */
   function allActiveCharts() {
-    return [state.primaryChart, ...(state.subCharts || [])].filter(Boolean);
+    return [state.primaryChart, ...(state.subCharts || [])].filter((c) => c && !c._destroyed);
+  }
+
+  function formatReplayTfLabel(tf) {
+    if (typeof window.QTReplayModal?.tfLabel === "function") {
+      return window.QTReplayModal.tfLabel(tf);
+    }
+    const map = { "1m": "分时", "5m": "5分", "15m": "15分", "30m": "30分", "60m": "1时", D: "日K", W: "周K", M: "月K", Y: "年K" };
+    return map[String(tf || "D")] || String(tf || "D");
+  }
+
+  function resolveCompatibleReplayCharts(srcChart, cutTime = null) {
+    const charts = allActiveCharts();
+    if (!srcChart) return { compatible: [], incompatible: [], sourceTf: "D", tfLabel: "日K" };
+    if (typeof window.QTReplayModal?.getCompatibleCharts === "function") {
+      return window.QTReplayModal.getCompatibleCharts(srcChart, charts, cutTime);
+    }
+    const srcTf = String(srcChart.timeframe || "D");
+    const compatible = [srcChart];
+    const incompatible = [];
+    charts.forEach((c) => {
+      if (c === srcChart) return;
+      if (String(c.timeframe || "D") === srcTf) compatible.push(c);
+      else incompatible.push({ chart: c, reason: "different_tf", tfLabel: formatReplayTfLabel(c.timeframe) });
+    });
+    return { compatible, incompatible, sourceTf: srcTf, tfLabel: formatReplayTfLabel(srcTf) };
+  }
+
+  function getReplaySourceChart() {
+    if (state.barCutSourceChart && !state.barCutSourceChart._destroyed) return state.barCutSourceChart;
+    if (state.focusedChart && !state.focusedChart._destroyed) return state.focusedChart;
+    return state.primaryChart && !state.primaryChart._destroyed ? state.primaryChart : allActiveCharts()[0] || null;
+  }
+
+  function getBarCutIntervalMs(spd) {
+    if (typeof window.QTReplayModal?.speedToIntervalMs === "function") {
+      return window.QTReplayModal.speedToIntervalMs(spd);
+    }
+    const map = { 0: 25, 1: 1000, 5: 380, 10: 200, 30: 85, 60: 45 };
+    return map[Number(spd)] ?? Math.max(25, Math.round(1000 / Math.max(1, Number(spd) || 10)));
+  }
+
+  function startBarCutPlaybackTimer() {
+    if (state.barCutTimer) clearInterval(state.barCutTimer);
+    const ms = getBarCutIntervalMs(state.barCutSpeed);
+    state.barCutTimer = setInterval(() => {
+      const more = stepReplayForward();
+      if (!more) {
+        clearInterval(state.barCutTimer);
+        state.barCutTimer = null;
+        updateReplayStripUI();
+        refreshLiveModules(state.serverSnapshot);
+      }
+    }, ms);
+  }
+
+  function disarmReplayCutTool() {
+    allActiveCharts().forEach((c) => {
+      c.clearSyncedHoverCut?.();
+      if (c.tool === "replay_cut") c.setTool?.("crosshair");
+    });
+    $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tool === "crosshair");
+    });
+    window.QTReplayModal?.refresh?.();
+  }
+
+  function armReplayCutTool() {
+    const charts = allActiveCharts();
+    if (!charts.length) {
+      pushToast("请先打开超级图表视图", "当前标签页无 K 线图表可回放剪断");
+      return;
+    }
+    charts.forEach((c) => {
+      c.clearSyncedHoverCut?.();
+      c.setTool?.("replay_cut");
+    });
+    $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tool === "replay_cut");
+    });
+    if (typeof window.QTReplayModal?.open === "function") {
+      window.QTReplayModal.open(buildReplayModalCtx());
+    }
+  }
+
+  function handleReplayHoverPreview(srcChart, idx, bar) {
+    if (!srcChart || srcChart._destroyed) return;
+    const cutTime = bar?.raw_time || bar?.time || null;
+    if (!cutTime) {
+      handleReplayHoverEnd();
+      return;
+    }
+    const { compatible, incompatible } = resolveCompatibleReplayCharts(srcChart, cutTime);
+    compatible.forEach((c) => {
+      if (c && c !== srcChart) c.setSyncedHoverCut?.(cutTime, "");
+    });
+    incompatible.forEach((info) => {
+      const c = info?.chart;
+      if (!c || c === srcChart) return;
+      const lbl = info.tfLabel || formatReplayTfLabel(c.timeframe);
+      const badge = info.reason === "out_of_range" ? `${lbl} · 区间不重叠` : `${lbl} · 周期不同不剪断`;
+      c.setSyncedHoverCut?.(null, badge);
+    });
+  }
+
+  function handleReplayHoverEnd() {
+    allActiveCharts().forEach((c) => c.clearSyncedHoverCut?.());
+  }
+
+  function buildReplayModalCtx() {
+    return {
+      getState: () => {
+        const snap = state.serverSnapshot;
+        const isServerReplay = snap?.mode === "replay";
+        const charts = allActiveCharts();
+        const src = getReplaySourceChart();
+        const isArming = charts.some((c) => c.tool === "replay_cut");
+        const isPlaying = state.barCutMode ? Boolean(state.barCutTimer) : Boolean(isServerReplay && !snap?.paused);
+        const speed = state.barCutMode ? Number(state.barCutSpeed ?? 10) : Number(snap?.speed ?? 10);
+        const cutTime = state.barCutTime || (state.barCutMode && src ? src.getCurrentCutTime?.() || "" : "");
+        return {
+          allCharts: charts,
+          sourceChart: src,
+          isBarCut: Boolean(state.barCutMode),
+          isArming,
+          isServerReplay,
+          isPlaying,
+          speed,
+          cutTime,
+          clock: snap?.market_clock || "",
+          totalBars: src?.fullCandles?.length || 0,
+          cutIndex: src?.cutIndex ?? null,
+          progressPct: Number(snap?.progress_pct || 0),
+          skippedSummary: state.barCutSkippedSummary || "",
+          snapshot: snap,
+        };
+      },
+      onArmCut: () => armReplayCutTool(),
+      onCancelArm: () => disarmReplayCutTool(),
+      onTogglePlay: () => toggleReplayPlayPause(),
+      onStep: () => stepReplayForward(),
+      onSetSpeed: (spd) => setReplaySpeed(spd),
+      onSeekPct: (fraction) => seekReplayByFraction(fraction),
+      onSeekTime: (timeStr) => {
+        apiPost("/api/control", { action: "seek", time: timeStr }).then(() => reloadActiveIntradayCharts(true));
+      },
+      onExitReplay: () => exitAllBarReplay(true),
+      onClose: () => disarmReplayCutTool(),
+    };
   }
 
   function syncAllSubChartsToPrimaryCut(broadcast = true) {
-    if (!state.primaryChart) return;
-    const cutTime = state.primaryChart.getCurrentCutTime();
+    const src = getReplaySourceChart();
+    if (!src) return;
+    const cutTime = src.getCurrentCutTime?.() || "";
     state.barCutTime = cutTime;
+    const synced = (state.barCutSyncedCharts || []).filter((c) => c && !c._destroyed);
     if (cutTime) {
-      state.subCharts.forEach((c) => c.setBarReplayCutoffTime(cutTime));
-      if (broadcast) broadcastReplaySync({ action: "bar_cut", cutTime });
+      synced.forEach((c) => {
+        if (c !== src) c.setBarReplayCutoffTime?.(cutTime, { requireInRange: true });
+      });
+      if (broadcast) broadcastReplaySync({ action: "bar_cut", cutTime, timeframe: src.timeframe });
     }
   }
 
   function handleSyncBarReplayCut(sourceChart, idx, bar) {
+    if (!sourceChart) return;
     state.barCutMode = true;
-    const cutTime = bar?.raw_time || bar?.time || sourceChart.getCurrentCutTime();
+    const cutTime = bar?.raw_time || bar?.time || sourceChart.getCurrentCutTime?.() || "";
     state.barCutTime = cutTime;
-    allActiveCharts().forEach((c) => {
-      if (c !== sourceChart) c.setBarReplayCutoffTime(cutTime);
+
+    const { compatible, incompatible, tfLabel } = resolveCompatibleReplayCharts(sourceChart, cutTime);
+    const synced = [sourceChart];
+    const skipped = [...incompatible];
+
+    compatible.forEach((c) => {
+      if (!c || c === sourceChart) return;
+      const ok = c.setBarReplayCutoffTime ? c.setBarReplayCutoffTime(cutTime, { requireInRange: true }) : false;
+      if (ok !== false) {
+        synced.push(c);
+      } else {
+        skipped.push({ chart: c, reason: "out_of_range", tfLabel: formatReplayTfLabel(c.timeframe) });
+      }
     });
-    broadcastReplaySync({ action: "bar_cut", cutTime });
+
+    // Reset replay_cut tool back to crosshair across ALL charts and clear hover preview curtains
+    allActiveCharts().forEach((c) => {
+      c.clearSyncedHoverCut?.();
+      if (c.tool === "replay_cut") c.setTool?.("crosshair");
+    });
+    $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tool === "crosshair");
+    });
+
+    state.barCutSourceChart = sourceChart;
+    state.barCutSyncedCharts = synced;
+    state.barCutSkippedSummary = skipped.length
+      ? `未剪断 ${skipped.length} 个不同周期/区间不重叠视图 (${skipped.map((x) => x.tfLabel || formatReplayTfLabel(x.chart?.timeframe)).join("、")})`
+      : "";
+
+    broadcastReplaySync({ action: "bar_cut", cutTime, timeframe: sourceChart.timeframe });
+
+    if (typeof window.QTReplayModal?.open === "function") {
+      window.QTReplayModal.open(buildReplayModalCtx());
+    }
     updateReplayStripUI();
     refreshLiveModules(state.serverSnapshot);
-    pushToast("✂️ 多图同步剪断回放已就绪", `所有图表已同步定格在 ${cutTime || `第 ${idx + 1} 根`}，点击「步进」或「播放」逐根联播`);
+
+    const syncNote =
+      synced.length > 1
+        ? `已同步剪断 ${synced.length} 个同周期(${tfLabel})视图至 ${cutTime || `第 ${idx + 1} 根`}${skipped.length ? `；${state.barCutSkippedSummary}` : ""}`
+        : `已定格在 ${cutTime || `第 ${idx + 1} 根`}${skipped.length ? `；${state.barCutSkippedSummary}` : "，点击「步进」或「播放」逐根回放"}`;
+    pushToast("✂️ K线剪断回放已就绪", syncNote);
   }
 
   function startQuickMultiBarReplay() {
-    if (!state.primaryChart || !state.primaryChart.fullCandles?.length) {
+    const src = getReplaySourceChart();
+    if (!src || !src.fullCandles?.length) {
       pushToast("请先打开超级图表视图", "当前标签页无 K 线图表可剪断");
       return;
     }
-    const tot = state.primaryChart.fullCandles.length;
+    const tot = src.fullCandles.length;
     const cutIdx = Math.max(10, Math.floor(tot * 0.68));
-    state.primaryChart.setBarReplayCutIndex(cutIdx);
-    const bar = state.primaryChart.fullCandles[cutIdx];
-    handleSyncBarReplayCut(state.primaryChart, cutIdx, bar);
+    src.setBarReplayCutIndex(cutIdx);
+    const bar = src.fullCandles[cutIdx];
+    handleSyncBarReplayCut(src, cutIdx, bar);
   }
 
   function stepReplayForward() {
-    if (state.barCutMode && state.primaryChart) {
-      const more = state.primaryChart.stepBarReplay();
+    const src = getReplaySourceChart();
+    if (state.barCutMode && src) {
+      const more = src.stepBarReplay();
       syncAllSubChartsToPrimaryCut(true);
       updateReplayStripUI();
       refreshLiveModules(state.serverSnapshot);
@@ -1758,21 +1932,44 @@
     return true;
   }
 
+  function setReplaySpeed(spd) {
+    const n = Number(spd);
+    state.barCutSpeed = Number.isFinite(n) ? n : 10;
+    if (state.barCutMode) {
+      if (state.barCutTimer) startBarCutPlaybackTimer();
+      updateReplayStripUI();
+      refreshLiveModules(state.serverSnapshot);
+    } else {
+      apiPost("/api/control", { action: "set_speed", speed: state.barCutSpeed });
+    }
+  }
+
+  function seekReplayByFraction(fraction) {
+    const ratio = Math.max(0, Math.min(1, Number(fraction) || 0));
+    const src = getReplaySourceChart();
+    if (state.barCutMode && src && src.fullCandles?.length) {
+      const idx = Math.floor(ratio * Math.max(1, src.fullCandles.length - 1));
+      src.setBarReplayCutIndex(idx);
+      syncAllSubChartsToPrimaryCut(true);
+      updateReplayStripUI();
+      refreshLiveModules(state.serverSnapshot);
+    } else {
+      apiPost("/api/control", { action: "seek_pct", pct: ratio * 100 }).then(() => reloadActiveIntradayCharts(true));
+    }
+  }
+
+  function seekReplayByPct(pct) {
+    seekReplayByFraction((Number(pct) || 0) / 100);
+  }
+
   async function toggleReplayPlayPause() {
-    if (state.barCutMode && state.primaryChart) {
+    const src = getReplaySourceChart();
+    if (state.barCutMode && src) {
       if (state.barCutTimer) {
         clearInterval(state.barCutTimer);
         state.barCutTimer = null;
       } else {
-        state.barCutTimer = setInterval(() => {
-          const more = stepReplayForward();
-          if (!more) {
-            clearInterval(state.barCutTimer);
-            state.barCutTimer = null;
-            updateReplayStripUI();
-            refreshLiveModules(state.serverSnapshot);
-          }
-        }, 550);
+        startBarCutPlaybackTimer();
       }
       updateReplayStripUI();
       refreshLiveModules(state.serverSnapshot);
@@ -1788,29 +1985,128 @@
     }
     state.barCutMode = false;
     state.barCutTime = "";
-    allActiveCharts().forEach((c) => c.exitBarReplay());
+    state.barCutSourceChart = null;
+    state.barCutSyncedCharts = [];
+    state.barCutSkippedSummary = "";
+    allActiveCharts().forEach((c) => {
+      c.clearSyncedHoverCut?.();
+      c.exitBarReplay?.();
+    });
     if (broadcast) broadcastReplaySync({ action: "bar_exit" });
     updateReplayStripUI();
     refreshLiveModules(state.serverSnapshot);
+  }
+
+  const INTRADAY_TFS = new Set(["1m", "5m", "15m", "30m", "60m"]);
+  const HIGHER_TFS = new Set(["D", "W", "M", "Y"]);
+  let chartsWakeReloadPromise = null;
+  let lastChartsWakeReloadAt = 0;
+
+  function applyChartPayloadPreservingView(chart, payload) {
+    if (!chart || chart._destroyed || !payload || payload.error) return false;
+    if (!Array.isArray(payload.candles) || !payload.candles.length) return false;
+    const prevN = chart.rawCandles?.length || 0;
+    const prevSpan = Math.max(12, Number(chart.viewEnd || 0) - Number(chart.viewStart || 0));
+    const wasWatchingLatest = prevN > 0 && Number(chart.viewEnd || 0) >= prevN - 6;
+    chart.setData(payload, true);
+    if (wasWatchingLatest && chart.rawCandles.length > prevN && chart.viewEnd < chart.rawCandles.length) {
+      chart.viewEnd = chart.rawCandles.length + (chart.compact ? 2 : 5);
+      chart.viewStart = Math.max(0, chart.viewEnd - prevSpan);
+      chart.render();
+    }
+    return true;
   }
 
   async function reloadActiveIntradayCharts(force = false) {
     const now = Date.now();
     if (!force && now - state.lastIntradayReloadTs < 3500) return;
     if (state.barCutMode) return;
-    const charts = allActiveCharts().filter((c) => ["1m", "5m", "15m", "30m", "60m"].includes(c.timeframe));
+    const charts = allActiveCharts().filter((c) => INTRADAY_TFS.has(c.timeframe));
     if (!charts.length) return;
     state.lastIntradayReloadTs = now;
     await Promise.all(
       charts.map(async (c) => {
+        const reqCode = c.code;
+        const reqTf = c.timeframe;
+        if (!reqCode || !reqTf) return;
         try {
-          const payload = await apiGet(`/api/chart?code=${encodeURIComponent(c.code)}&tf=${encodeURIComponent(c.timeframe)}&limit=280`);
-          if (payload && !payload.error && !c._destroyed) {
-            c.setData(payload);
+          const payload = await apiGet(`/api/chart?code=${encodeURIComponent(reqCode)}&tf=${encodeURIComponent(reqTf)}&limit=280`);
+          if (!c._destroyed && c.code === reqCode && c.timeframe === reqTf) {
+            applyChartPayloadPreservingView(c, payload);
           }
         } catch (_) {}
       })
     );
+  }
+
+  async function reloadActiveChartsAfterWake(opts = {}) {
+    if (state.barCutMode) return;
+    const { longSleep = false, tradeDateRolled = false, force = false } = opts || {};
+    const now = Date.now();
+    if (chartsWakeReloadPromise) return chartsWakeReloadPromise;
+    if (!force && !tradeDateRolled && now - lastChartsWakeReloadAt < 1200) return;
+
+    chartsWakeReloadPromise = (async () => {
+      try {
+        lastChartsWakeReloadAt = Date.now();
+        if (tradeDateRolled || longSleep) {
+          state.overviewCache.clear();
+          window.QTIndexOverlay?.clearCache?.();
+        }
+
+        const activeCharts = allActiveCharts();
+        const higherCharts = activeCharts.filter(
+          (c) =>
+            c &&
+            !c._destroyed &&
+            c.code &&
+            !INTRADAY_TFS.has(c.timeframe) &&
+            (HIGHER_TFS.has(c.timeframe) || longSleep || tradeDateRolled)
+        );
+
+        await Promise.all([
+          reloadActiveIntradayCharts(true),
+          ...higherCharts.map(async (c) => {
+            const reqCode = c.code;
+            const reqTf = c.timeframe || "D";
+            const lim = c.compact ? 260 : 420;
+            try {
+              const payload = await apiGet(
+                `/api/chart?code=${encodeURIComponent(reqCode)}&tf=${encodeURIComponent(reqTf)}&limit=${lim}`
+              );
+              if (!c._destroyed && c.code === reqCode && (c.timeframe || "D") === reqTf) {
+                applyChartPayloadPreservingView(c, payload);
+              }
+            } catch (_) {}
+          }),
+        ]);
+
+        // Refresh active overlays and compare series cleanly without losing user settings
+        const aliveCharts = allActiveCharts();
+        const overlayJobs = [];
+        if (window.QTIndexOverlay?.isEnabled?.()) {
+          aliveCharts.forEach((c) => {
+            if (c === state.primaryChart || c.indexOverlay?.enabled) {
+              overlayJobs.push(window.QTIndexOverlay.syncForChart(c, { forceRefresh: true }).catch(() => {}));
+            }
+          });
+        }
+        if (state.compareActive && state.primaryChart && !state.primaryChart._destroyed) {
+          overlayJobs.push(applyCompareIfActive(state.primaryChart).catch(() => {}));
+        }
+        if (overlayJobs.length) {
+          await Promise.all(overlayJobs);
+        }
+
+        if ((tradeDateRolled || longSleep) && state.activePane === "details" && !state.sidebarCollapsed) {
+          loadRightStockDetails(state.selectedCode).catch(() => {});
+        }
+      } finally {
+        chartsWakeReloadPromise = null;
+      }
+    })();
+
+    return chartsWakeReloadPromise;
   }
 
   /* ========================================================================
@@ -1823,6 +2119,9 @@
     }
     state.barCutMode = false;
     state.barCutTime = "";
+    state.barCutSourceChart = null;
+    state.barCutSyncedCharts = [];
+    state.barCutSkippedSummary = "";
     state.focusedChart = null;
     state.centerModuleHooks = [];
     if (state.primaryChart) {
@@ -1837,6 +2136,116 @@
       } catch (_) {}
     });
     state.layoutCleanups = [];
+    window.QTReplayModal?.refresh?.();
+  }
+
+  const TF_OVERFLOW_PRIORITY = ["30m", "15m", "5m", "Y", "M", "W", "60m"];
+  let _tbOverflowRaf = 0;
+
+  function measureFlowRowWidth(container, gapPx) {
+    if (!container) return 0;
+    let total = 0;
+    let visibleCount = 0;
+    for (const ch of container.children) {
+      if (ch.classList.contains("hidden")) continue;
+      const w = ch.getBoundingClientRect().width;
+      if (w <= 0) continue;
+      total += w;
+      visibleCount += 1;
+    }
+    return total + Math.max(0, visibleCount - 1) * gapPx;
+  }
+
+  function updateToolbarOverflow() {
+    const tb = $(".sc-toolbar");
+    const left = $(".sc-tb-left");
+    const pinned = $(".sc-tb-pinned");
+    const moreWrap = $(".sc-tb-more-wrap");
+    const morePop = $("#sc-tb-more-pop");
+    if (!tb || !left || !pinned || !moreWrap || !morePop) return;
+    const availW = tb.clientWidth;
+    if (availW <= 0) return;
+
+    const tfBtns = $$("#sc-tf-group .sc-tf-btn");
+    tfBtns.forEach((b) => b.classList.remove("tb-overflowed"));
+    moreWrap.classList.add("hidden");
+
+    const cs = getComputedStyle(tb);
+    const padX = (parseFloat(cs.paddingLeft) || 8) + (parseFloat(cs.paddingRight) || 8);
+    const innerAvail = Math.max(0, availW - padX);
+
+    const needsTrim = () => {
+      const needed = measureFlowRowWidth(left, 4) + 6 + measureFlowRowWidth(pinned, 5);
+      return needed > innerAvail - 1;
+    };
+
+    const overflowed = [];
+    if (needsTrim()) {
+      moreWrap.classList.remove("hidden");
+      for (const tf of TF_OVERFLOW_PRIORITY) {
+        if (!needsTrim()) break;
+        const btn = tfBtns.find((b) => b.dataset.tf === tf);
+        if (!btn || btn.classList.contains("active")) continue;
+        btn.classList.add("tb-overflowed");
+        overflowed.push(btn);
+      }
+      if (needsTrim()) {
+        for (const btn of tfBtns) {
+          if (!needsTrim()) break;
+          if (btn.classList.contains("tb-overflowed") || btn.classList.contains("active")) continue;
+          btn.classList.add("tb-overflowed");
+          overflowed.push(btn);
+        }
+      }
+    }
+
+    if (overflowed.length > 0) {
+      moreWrap.classList.remove("hidden");
+      const curTf = activeTab()?.tf || "D";
+      const ordered = tfBtns.filter((b) => b.classList.contains("tb-overflowed"));
+      morePop.innerHTML = `
+        <div class="pop-section-lbl">更多周期</div>
+        <div class="sc-tb-more-list">
+          ${ordered
+            .map(
+              (b) => `<button class="sc-tb-more-item ${b.dataset.tf === curTf ? "active" : ""}" data-more-tf="${esc(b.dataset.tf)}">${esc(b.textContent.trim())}</button>`
+            )
+            .join("")}
+        </div>
+      `;
+      morePop.querySelectorAll("[data-more-tf]").forEach((item) => {
+        item.onclick = () => {
+          const tab = activeTab();
+          if (!tab || tab.type !== "superchart") return;
+          tab.tf = item.dataset.moreTf;
+          closeAllPopovers();
+          syncSuperchartToolbar(tab);
+          mountSuperchartLayout(tab);
+        };
+      });
+    } else {
+      moreWrap.classList.add("hidden");
+      morePop.classList.add("hidden");
+      morePop.innerHTML = "";
+    }
+  }
+
+  function scheduleToolbarOverflowUpdate() {
+    if (_tbOverflowRaf) cancelAnimationFrame(_tbOverflowRaf);
+    _tbOverflowRaf = requestAnimationFrame(() => {
+      _tbOverflowRaf = 0;
+      updateToolbarOverflow();
+    });
+  }
+
+  function initToolbarOverflowObserver() {
+    const tb = $(".sc-toolbar");
+    if (tb && typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => scheduleToolbarOverflowUpdate());
+      ro.observe(tb);
+    }
+    window.addEventListener("resize", scheduleToolbarOverflowUpdate);
+    scheduleToolbarOverflowUpdate();
   }
 
   function syncSuperchartToolbar(tab) {
@@ -1865,6 +2274,7 @@
     $$("#custom-view-pop-list .layout-item").forEach((el) => {
       el.classList.toggle("active", `view:${el.dataset.cvid}` === tab.layout);
     });
+    scheduleToolbarOverflowUpdate();
   }
 
   function makeChartOptions(extra = {}) {
@@ -1873,6 +2283,7 @@
         skinId: state.skinId,
         chartType: state.chartType,
         indicators: state.indicators,
+        indicatorConfig: state.indicatorConfig,
         onHoverBar: (ctx) => updateShortlistWindow(ctx),
         onAskSegmentAI: handleSegmentAskAI,
         onQuickAlertPrice: (px) => {
@@ -1882,8 +2293,23 @@
             if (valInp && px > 0) valInp.value = Number(px).toFixed(2);
           }, 30);
         },
-        onBarReplayCut: (idx, bar) => {
-          const srcChart = state.focusedChart || state.primaryChart;
+        onReplayHover: (arg1, arg2, arg3) => {
+          const isChartFirst = arg1 && typeof arg1 === "object" && Array.isArray(arg1.fullCandles);
+          const srcChart = isChartFirst ? arg1 : state.focusedChart || state.primaryChart;
+          const idx = isChartFirst ? arg2 : arg1;
+          const bar = isChartFirst ? arg3 : arg2;
+          if (srcChart) handleReplayHoverPreview(srcChart, idx, bar);
+        },
+        onReplayHoverEnd: () => handleReplayHoverEnd(),
+        onBarReplayCut: (arg1, arg2, arg3) => {
+          const isChartFirst = arg1 && typeof arg1 === "object" && Array.isArray(arg1.fullCandles);
+          const srcChart = isChartFirst
+            ? arg1
+            : arg3 && typeof arg3 === "object" && Array.isArray(arg3.fullCandles)
+              ? arg3
+              : state.focusedChart || state.primaryChart;
+          const idx = isChartFirst ? arg2 : arg1;
+          const bar = isChartFirst ? arg3 : arg2;
           if (srcChart) handleSyncBarReplayCut(srcChart, idx, bar);
         },
         onToolDone: () => {
@@ -1949,7 +2375,7 @@
       chart.setData(payload);
       chart.setAlertLines(extractAlertLinesForCode(baseCode));
       chart.setScaleMode(state.scaleMode);
-      await applyCompareIfActive(chart);
+      await window.QTIndexOverlay?.syncForChart?.(chart);
       return;
     }
 
@@ -1961,6 +2387,8 @@
       { v: "60m", l: "1小时" },
       { v: "D", l: "日线" },
       { v: "W", l: "周线" },
+      { v: "M", l: "月线" },
+      { v: "Y", l: "年线" },
     ];
     const symList = [{ code: "FOLLOW", name: "🔗 跟随主标的" }];
     const seen = new Set(["FOLLOW"]);
@@ -2017,6 +2445,10 @@
             timeframe: paneTf,
             compact: panes.length > 2,
             indicators: panes.length > 2 ? { ...state.indicators, macd: false, rsi: false } : state.indicators,
+            onReplayHover: (a1, a2, a3) => {
+              const isC = a1 && typeof a1 === "object" && Array.isArray(a1.fullCandles);
+              handleReplayHoverPreview(chart, isC ? a2 : a1, isC ? a3 : a2);
+            },
             onBarReplayCut: (cIdx, bar) => handleSyncBarReplayCut(chart, cIdx, bar),
             onFocusPane: () => {
               state.focusedChart = chart;
@@ -2051,7 +2483,12 @@
               const nn = pl.name || state.quoteMap.get(nextSym)?.name || nextSym;
               titleSp.innerHTML = `<span>${meta.icon}</span><span>${esc(nn)} (${esc(nextSym.split(".")[0])})</span><span class="mini-tag" style="font-size:10px;">${esc(nextTf === "1m" ? "分时" : nextTf)}</span>`;
             }
-            if (state.barCutMode && state.barCutTime) chart.setBarReplayCutoffTime(state.barCutTime);
+            if (state.barCutMode && state.barCutTime) {
+              chart.setBarReplayCutoffTime?.(state.barCutTime, { requireInRange: true });
+            }
+            if (chart === state.primaryChart) {
+              await window.QTIndexOverlay?.syncForChart?.(chart);
+            }
           }
         };
         if (symSel) {
@@ -2085,6 +2522,9 @@
     });
 
     await Promise.all(chartJobs);
+    if (state.primaryChart) {
+      await window.QTIndexOverlay?.syncForChart?.(state.primaryChart);
+    }
   }
 
   async function mountSuperchartLayout(tab) {
@@ -2111,11 +2551,12 @@
       host.innerHTML = `<div id="sc-single-pane" style="width:100%;height:100%;"></div>`;
       const chart = new window.SuperChart(host.querySelector("#sc-single-pane"), makeChartOptions({ timeframe: tf }));
       state.primaryChart = chart;
+      state.focusedChart = chart;
       const payload = await apiGet(`/api/chart?code=${encodeURIComponent(code)}&tf=${encodeURIComponent(tf)}&limit=420`);
       chart.setData(payload);
       chart.setAlertLines(extractAlertLinesForCode(code));
       chart.setScaleMode(state.scaleMode);
-      await applyCompareIfActive(chart);
+      await window.QTIndexOverlay?.syncForChart?.(chart);
       return;
     }
 
@@ -2133,18 +2574,34 @@
         tfs.map((t) => apiGet(`/api/chart?code=${encodeURIComponent(code)}&tf=${t}&limit=260`))
       );
       tfs.forEach((t, i) => {
-        const c = new window.SuperChart(
+        let c = null;
+        c = new window.SuperChart(
           host.querySelector(`#mtf-${i}`),
-          makeChartOptions({ timeframe: t, compact: i !== 1, indicators: { ...state.indicators, macd: false, rsi: false } })
+          makeChartOptions({
+            timeframe: t,
+            compact: i !== 1,
+            indicators: { ...state.indicators, macd: false, rsi: false },
+            onReplayHover: (a1, a2, a3) => {
+              const isC = a1 && typeof a1 === "object" && Array.isArray(a1.fullCandles);
+              if (c) handleReplayHoverPreview(c, isC ? a2 : a1, isC ? a3 : a2);
+            },
+            onBarReplayCut: (cIdx, bar) => {
+              if (c) handleSyncBarReplayCut(c, cIdx, bar);
+            },
+          })
         );
         c.setData(payloads[i]);
         if (i === 1) {
           state.primaryChart = c;
+          state.focusedChart = c;
           c.setAlertLines(extractAlertLinesForCode(code));
         } else {
           state.subCharts.push(c);
         }
       });
+      if (state.primaryChart) {
+        await window.QTIndexOverlay?.syncForChart?.(state.primaryChart);
+      }
       return;
     }
 
@@ -2206,15 +2663,29 @@
       mainChart.setData(mainData);
       mainChart.setAlertLines(extractAlertLinesForCode(code));
       state.primaryChart = mainChart;
+      state.focusedChart = mainChart;
 
       ctxDatas.forEach((cd, i) => {
-        const sub = new window.SuperChart(
+        let sub = null;
+        sub = new window.SuperChart(
           host.querySelector(`#fc-ctx-${i}`),
-          makeChartOptions({ compact: true, timeframe: "D", indicators: { ma5: true, ma10: true, ma20: false, boll: false, vol: false } })
+          makeChartOptions({
+            compact: true,
+            timeframe: "D",
+            indicators: { ma5: true, ma10: true, ma20: false, boll: false, vol: false },
+            onReplayHover: (a1, a2, a3) => {
+              const isC = a1 && typeof a1 === "object" && Array.isArray(a1.fullCandles);
+              if (sub) handleReplayHoverPreview(sub, isC ? a2 : a1, isC ? a3 : a2);
+            },
+            onBarReplayCut: (cIdx, bar) => {
+              if (sub) handleSyncBarReplayCut(sub, cIdx, bar);
+            },
+          })
         );
         sub.setData(cd);
         state.subCharts.push(sub);
       });
+      await window.QTIndexOverlay?.syncForChart?.(mainChart);
       return;
     }
 
@@ -2796,6 +3267,19 @@
     });
   }
 
+  function refreshRightFinancials(codeOverride = null) {
+    const code = codeOverride || state.selectedCode;
+    const finBox = $("#insp-financials");
+    if (!finBox || !code) return;
+    if (typeof window.QTViews?.renderRightFinancialsPane === "function") {
+      window.QTViews.renderRightFinancialsPane(finBox, code, {
+        openFullFinancials: (c, sub) => openSubPageTab("financials", c || code, sub || "overview"),
+        openSubPage: (tp, sym, sub) => openSubPageTab(tp, sym || code, sub),
+        selectSymbol: (sym) => selectSymbol(sym),
+      });
+    }
+  }
+
   async function selectSymbol(code, opts = {}) {
     const c = String(code || "").trim().toUpperCase();
     if (!c) return;
@@ -2843,6 +3327,9 @@
       if (state.activePane === "full_details") {
         refreshRightFullDetails(ov);
       }
+      if (state.activePane === "financials") {
+        refreshRightFinancials(code);
+      }
 
       // Populate Memo form for selected symbol
       const note = ov.note || {};
@@ -2878,6 +3365,7 @@
     $$("#inspector-section .insp-pane").forEach((p) => p.classList.toggle("active", p.id === `insp-${pane}`));
     if (pane === "details") refreshRightEastmoney();
     if (pane === "full_details") refreshRightFullDetails();
+    if (pane === "financials") refreshRightFinancials();
     if (pane === "alerts") renderInspectorAlerts();
     if (pane === "orderbook") renderOrderbookPane();
   }
@@ -3083,35 +3571,44 @@
   /* ========================================================================
      6. REPLAY CONTROLS (Tick Replay + Bar-Cut Replay) & SSE LIVE STREAM
      ======================================================================== */
+  let sseSource = null;
+  let sseReconnectTimer = null;
+  let lastSseMessageAt = 0;
+  let lastSseTradeDate = "";
+  let sseWatchdogStarted = false;
+  let sseStartedAt = 0;
+  let sseRecoveryInFlight = false;
+  let lastSseRecoveryAt = 0;
+
   function updateReplayStripUI() {
     const strip = $("#sc-replay-strip");
-    if (!strip) return;
-    const snap = state.serverSnapshot;
-    const isServerReplay = snap?.mode === "replay";
-    // Avoid duplicating replay strip when Replay Console is already docked visibly
-    const show = (isServerReplay || state.barCutMode) && !hasActiveReplayConsole();
-    strip.classList.toggle("hidden", !show);
-    if (!show) return;
+    if (strip) strip.classList.add("hidden");
+    window.QTReplayModal?.refresh?.();
+  }
 
-    if (state.barCutMode && state.primaryChart) {
-      $("#rp-mode-tag").textContent = "多图剪断";
-      $("#rp-intraday-seeks").classList.add("hidden");
-      $("#rp-exit-bar-btn").classList.remove("hidden");
-      $("#rp-play-btn").textContent = state.barCutTimer ? "⏸ 暂停" : "▶ 自动步进";
-      const tot = Math.max(1, state.primaryChart.fullCandles.length);
-      const cur = (state.primaryChart.cutIndex ?? tot - 1) + 1;
-      const pct = Math.round((cur / tot) * 100);
-      $("#rp-fill").style.width = `${pct}%`;
-      $("#rp-pct").textContent = `${cur}/${tot}`;
-    } else if (isServerReplay) {
-      $("#rp-mode-tag").textContent = "逐笔回放";
-      $("#rp-intraday-seeks").classList.remove("hidden");
-      $("#rp-exit-bar-btn").classList.add("hidden");
-      $("#rp-play-btn").textContent = snap.paused ? "▶ 播放" : "⏸ 暂停";
-      const pct = Number(snap.progress_pct || 0);
-      $("#rp-fill").style.width = `${pct.toFixed(1)}%`;
-      $("#rp-pct").textContent = `${pct.toFixed(0)}%`;
-      $$(".rp-spd").forEach((b) => b.classList.toggle("active", Number(b.dataset.spd) === Number(snap.speed)));
+  function updateFeedStatusUI(rawStatus, paused = false, mode = "") {
+    const dot = $("#status-dot");
+    const lbl = $("#feed-mode-lbl");
+    if (!dot || !lbl) return;
+    const st = String(rawStatus || "").toUpperCase();
+    dot.style.background = "";
+    dot.style.boxShadow = "";
+    lbl.style.color = "";
+    if (st === "RECONNECTING") {
+      dot.className = "status-dot paused reconnecting";
+      dot.style.background = "#f59e0b";
+      dot.style.boxShadow = "0 0 6px rgba(245, 158, 11, 0.78)";
+      lbl.textContent = "重连中";
+      lbl.style.color = "#f59e0b";
+    } else if (paused) {
+      dot.className = "status-dot paused";
+      lbl.textContent = st || "PAUSED";
+    } else if (st === "LIVE") {
+      dot.className = "status-dot live";
+      lbl.textContent = "LIVE";
+    } else {
+      dot.className = "status-dot replay";
+      lbl.textContent = st || String(mode || "").toUpperCase() || "READY";
     }
   }
 
@@ -3122,11 +3619,12 @@
     const frameJumped = prevFrame >= 0 && (curFrame < prevFrame || Math.abs(curFrame - prevFrame) > 18);
     state.lastReplayFrameIdx = curFrame;
     state.serverSnapshot = snap;
+    if (!lastSseTradeDate && snap.trade_date) {
+      lastSseTradeDate = String(snap.trade_date).trim();
+    }
 
     // Top Chrome Feed Status & Shared GPT OAuth Pool Pill
-    const dot = $("#status-dot");
-    dot.className = "status-dot " + (snap.paused ? "paused" : snap.status === "LIVE" ? "live" : "replay");
-    $("#feed-mode-lbl").textContent = snap.status || snap.mode?.toUpperCase() || "READY";
+    updateFeedStatusUI(snap.feed_status || snap.status || "", Boolean(snap.paused), snap.mode);
     syncTopPoolBadge(snap.llm);
     const rawClk = snap.market_clock || "--:--:--";
     $("#market-clock").textContent = rawClk.length > 10 ? rawClk.slice(-8) : rawClk;
@@ -3219,17 +3717,136 @@
     }
   }
 
-  function startSSE() {
+  function closeSseConnection() {
+    if (sseReconnectTimer) {
+      clearTimeout(sseReconnectTimer);
+      sseReconnectTimer = null;
+    }
+    if (sseSource) {
+      try {
+        sseSource.onopen = null;
+        sseSource.onmessage = null;
+        sseSource.onerror = null;
+        sseSource.close();
+      } catch (_) {}
+      sseSource = null;
+    }
+  }
+
+  function ensureSseWakeWatchdogs() {
+    if (sseWatchdogStarted) return;
+    sseWatchdogStarted = true;
+
+    document.addEventListener("visibilitychange", () => {
+      const refTs = lastSseMessageAt > 0 ? lastSseMessageAt : sseStartedAt;
+      if (document.visibilityState === "visible" && refTs > 0 && Date.now() - refTs > 6000) {
+        recoverFromSleepOrNetwork("visibility");
+      }
+    });
+
+    window.addEventListener("online", () => {
+      recoverFromSleepOrNetwork("online");
+    });
+
+    window.addEventListener("pageshow", (ev) => {
+      if (ev.persisted) {
+        recoverFromSleepOrNetwork("pageshow");
+      }
+    });
+
+    window.addEventListener("pagehide", () => {
+      closeSseConnection();
+    });
+
+    window.addEventListener("focus", () => {
+      if (document.visibilityState === "visible" && lastSseMessageAt > 0 && Date.now() - lastSseMessageAt > 15000) {
+        recoverFromSleepOrNetwork("focus");
+      }
+    });
+
+    setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        lastSseMessageAt > 0 &&
+        Date.now() - lastSseMessageAt > 15000
+      ) {
+        recoverFromSleepOrNetwork("watchdog");
+      }
+    }, 10000);
+  }
+
+  async function recoverFromSleepOrNetwork(reason = "manual") {
+    const now = Date.now();
+    const refTs = lastSseMessageAt > 0 ? lastSseMessageAt : sseStartedAt;
+    const staleMs = refTs > 0 ? now - refTs : 0;
+    const longSleep = refTs > 0 && staleMs > 60000;
+
+    if (sseRecoveryInFlight && reason !== "online") return;
+    if (reason === "watchdog" && now - lastSseRecoveryAt < 10000) return;
+
+    sseRecoveryInFlight = true;
+    lastSseRecoveryAt = now;
+    try {
+      startSSE(true);
+      let tradeDateRolled = false;
+      try {
+        const snap = await apiGet(`/api/state?code=${encodeURIComponent(state.selectedCode)}`);
+        if (snap && !snap.error) {
+          const nextTd = String(snap.trade_date || "").trim();
+          if (nextTd) {
+            if (lastSseTradeDate && nextTd > lastSseTradeDate) {
+              tradeDateRolled = true;
+            }
+            if (!lastSseTradeDate || nextTd > lastSseTradeDate) {
+              lastSseTradeDate = nextTd;
+            }
+          }
+          applySnapshot(snap);
+        }
+      } catch (_) {}
+
+      await reloadActiveChartsAfterWake({ longSleep, tradeDateRolled, force: true });
+    } finally {
+      sseRecoveryInFlight = false;
+    }
+  }
+
+  function startSSE(forceImmediate = false) {
+    ensureSseWakeWatchdogs();
+    closeSseConnection();
+    sseStartedAt = Date.now();
+    if (forceImmediate) {
+      updateFeedStatusUI("RECONNECTING", false, state.serverSnapshot?.mode);
+    }
+
     const es = new EventSource("/api/stream");
+    sseSource = es;
+
     es.onmessage = (ev) => {
+      if (sseSource !== es) return;
+      lastSseMessageAt = Date.now();
       try {
         const snap = JSON.parse(ev.data);
+        const nextTradeDate = String(snap?.trade_date || "").trim();
+        const tradeDateRolled = Boolean(lastSseTradeDate && nextTradeDate && nextTradeDate > lastSseTradeDate);
+        if (nextTradeDate && (!lastSseTradeDate || tradeDateRolled)) {
+          lastSseTradeDate = nextTradeDate;
+        }
         applySnapshot(snap);
+        if (tradeDateRolled) {
+          reloadActiveChartsAfterWake({ tradeDateRolled: true, force: true });
+        }
       } catch (_) {}
     };
+
     es.onerror = () => {
-      es.close();
-      setTimeout(startSSE, 2500);
+      if (sseSource !== es) return;
+      closeSseConnection();
+      updateFeedStatusUI("RECONNECTING", false, state.serverSnapshot?.mode);
+      sseReconnectTimer = setTimeout(() => {
+        sseReconnectTimer = null;
+        startSSE();
+      }, 2000);
     };
   }
 
@@ -3670,7 +4287,32 @@
     if (!el) return;
     const wasHidden = el.classList.contains("hidden");
     closeAllPopovers();
-    if (wasHidden) el.classList.remove("hidden");
+    if (wasHidden) {
+      el.classList.remove("hidden");
+      if (el.closest(".sc-toolbar")) {
+        if (el.dataset.origLeft === undefined) el.dataset.origLeft = el.style.left || "";
+        if (el.dataset.origRight === undefined) el.dataset.origRight = el.style.right || "";
+        el.style.left = el.dataset.origLeft;
+        el.style.right = el.dataset.origRight;
+        const stage = document.getElementById("stage-left");
+        const bounds = stage ? stage.getBoundingClientRect() : { left: 8, right: window.innerWidth - 8 };
+        const anchor = el.closest(".popover-anchor");
+        const aRect = anchor ? anchor.getBoundingClientRect() : el.getBoundingClientRect();
+        const popW = el.offsetWidth || el.getBoundingClientRect().width;
+        const origLeftPx = parseFloat(el.dataset.origLeft) || 0;
+        let targetLeft = aRect.left + origLeftPx;
+        if (targetLeft + popW > bounds.right - 8) {
+          targetLeft = bounds.right - 8 - popW;
+        }
+        if (targetLeft < bounds.left + 8) {
+          targetLeft = bounds.left + 8;
+        }
+        if (Math.abs(targetLeft - (aRect.left + origLeftPx)) > 0.5) {
+          el.style.right = "auto";
+          el.style.left = `${Math.round(targetLeft - aRect.left)}px`;
+        }
+      }
+    }
   }
 
   function applyPolarityUI() {
@@ -3682,62 +4324,66 @@
   }
 
   function buildStaticMenus() {
-    // Skin menu
-    const skinBox = $("#chart-skin-list");
-    skinBox.innerHTML = Object.values(window.CHART_SKINS || {})
-      .map(
-        (sk) => `
-      <button class="skin-item ${sk.id === state.skinId ? "active" : ""}" data-skin="${sk.id}">
-        <span class="skin-swatch" style="background:${sk.bg};border-color:${sk.maColors?.ma10 || "#2962ff"};"></span>
-        <div>
-          <div style="font-size:12.5px;font-weight:600;">${esc(sk.name)}</div>
-          <div class="muted" style="font-size:11px;">${esc(sk.desc)}</div>
-        </div>
-      </button>`
-      )
-      .join("");
-
-    skinBox.querySelectorAll("[data-skin]").forEach((b) => {
-      b.onclick = () => {
-        state.skinId = b.dataset.skin;
-        if (state.skinId !== "paper_light") state.lastDarkSkinId = state.skinId;
-        savePrefs({ skinId: state.skinId, lastDarkSkinId: state.lastDarkSkinId });
-        skinBox.querySelectorAll("[data-skin]").forEach((x) => x.classList.toggle("active", x === b));
-        if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
-        state.subCharts.forEach((c) => c.setSkin(state.skinId));
-        closeAllPopovers();
-      };
-    });
-
-    // Chart types
-    $$("#chart-type-list [data-ctype]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.ctype === state.chartType);
-      b.onclick = () => {
-        state.chartType = b.dataset.ctype;
-        savePrefs({ chartType: state.chartType });
-        $$("#chart-type-list [data-ctype]").forEach((x) => x.classList.toggle("active", x === b));
-        if (state.primaryChart) state.primaryChart.setChartType(state.chartType);
-        state.subCharts.forEach((c) => c.setChartType(state.chartType));
-        closeAllPopovers();
-      };
-    });
-
-    // Indicator checkboxes
-    $$("#sc-ind-pop [data-ind]").forEach((chk) => {
-      const k = chk.dataset.ind;
-      chk.checked = Boolean(state.indicators[k]);
-      chk.onchange = () => {
-        state.indicators[k] = chk.checked;
-        savePrefs({ indicators: state.indicators });
-        if (state.primaryChart) state.primaryChart.setIndicators(state.indicators);
-      };
-    });
+    // Enriched Indicators Popover (mounted by window.QTIndicatorsPanel with fallback)
+    const indPop = $("#sc-ind-pop");
+    if (indPop && typeof window.QTIndicatorsPanel?.mount === "function") {
+      const mountedCfg = window.QTIndicatorsPanel.mount(indPop, {
+        onChange(cfg) {
+          state.indicatorConfig = cfg;
+          if (typeof window.QTIndicatorsPanel?.toLegacyIndicators === "function") {
+            state.indicators = { ...state.indicators, ...window.QTIndicatorsPanel.toLegacyIndicators(cfg) };
+            savePrefs({ indicators: state.indicators });
+          }
+          allActiveCharts().forEach((c) => {
+            if (typeof c.setIndicatorConfig === "function") c.setIndicatorConfig(cfg);
+            else if (typeof c.setIndicators === "function") c.setIndicators(state.indicators);
+          });
+        },
+        onOpenTechnicals() {
+          closeAllPopovers();
+          openSubPageTab("technicals", state.selectedCode);
+        },
+      });
+      if (mountedCfg) state.indicatorConfig = mountedCfg;
+    } else if (indPop) {
+      indPop.innerHTML = `
+        <div class="pop-section-lbl">主图叠加指标</div>
+        <label class="pop-check"><input type="checkbox" data-ind="ma5" ${state.indicators.ma5 ? "checked" : ""} /><span>MA5 攻击线 (金色)</span></label>
+        <label class="pop-check"><input type="checkbox" data-ind="ma10" ${state.indicators.ma10 ? "checked" : ""} /><span>MA10 操盘线</span></label>
+        <label class="pop-check"><input type="checkbox" data-ind="ma20" ${state.indicators.ma20 ? "checked" : ""} /><span>MA20 生命线</span></label>
+        <label class="pop-check"><input type="checkbox" data-ind="ma60" ${state.indicators.ma60 ? "checked" : ""} /><span>MA60 决策线</span></label>
+        <label class="pop-check"><input type="checkbox" data-ind="boll" ${state.indicators.boll ? "checked" : ""} /><span>BOLL 布林带 (20, 2)</span></label>
+        <div class="pop-sep"></div>
+        <div class="pop-section-lbl">副图指标面板</div>
+        <label class="pop-check"><input type="checkbox" data-ind="vol" ${state.indicators.vol ? "checked" : ""} /><span>成交量 VOL + MA5</span></label>
+        <label class="pop-check"><input type="checkbox" data-ind="macd" ${state.indicators.macd ? "checked" : ""} /><span>MACD (12, 26, 9)</span></label>
+        <label class="pop-check"><input type="checkbox" data-ind="rsi" ${state.indicators.rsi ? "checked" : ""} /><span>RSI 强弱指标 (14)</span></label>
+        <div class="pop-sep"></div>
+        <button id="btn-open-tv-tech" class="pop-item"><span>🧭 打开 26 项技术指标仪表盘 →</span></button>
+      `;
+      indPop.querySelectorAll("[data-ind]").forEach((chk) => {
+        const k = chk.dataset.ind;
+        chk.onchange = () => {
+          state.indicators[k] = chk.checked;
+          savePrefs({ indicators: state.indicators });
+          allActiveCharts().forEach((c) => c.setIndicators?.(state.indicators));
+        };
+      });
+      const techBtn = indPop.querySelector("#btn-open-tv-tech");
+      if (techBtn) {
+        techBtn.onclick = () => {
+          closeAllPopovers();
+          openSubPageTab("technicals", state.selectedCode);
+        };
+      }
+    }
 
     // Layout preset list
     const layBox = $("#layout-preset-list");
-    layBox.innerHTML = Object.values(LAYOUT_META)
-      .map(
-        (l) => `
+    if (layBox) {
+      layBox.innerHTML = Object.values(LAYOUT_META)
+        .map(
+          (l) => `
       <button class="layout-item" data-lid="${l.id}">
         <span class="mini-tag num" style="min-width:38px;text-align:center;">${esc(l.badge)}</span>
         <div>
@@ -3745,23 +4391,24 @@
           <div class="muted" style="font-size:11px;">${esc(l.desc)}</div>
         </div>
       </button>`
-      )
-      .join("");
+        )
+        .join("");
 
-    layBox.querySelectorAll("[data-lid]").forEach((b) => {
-      b.onclick = () => {
-        const tab = activeTab();
-        if (tab && tab.type === "superchart") {
-          tab.layout = b.dataset.lid;
-          renderBrowserTabs();
-          syncSuperchartToolbar(tab);
-          mountSuperchartLayout(tab);
-        } else {
-          openOrFocusSuperchart(state.selectedCode, b.dataset.lid);
-        }
-        closeAllPopovers();
-      };
-    });
+      layBox.querySelectorAll("[data-lid]").forEach((b) => {
+        b.onclick = () => {
+          const tab = activeTab();
+          if (tab && tab.type === "superchart") {
+            tab.layout = b.dataset.lid;
+            renderBrowserTabs();
+            syncSuperchartToolbar(tab);
+            mountSuperchartLayout(tab);
+          } else {
+            openOrFocusSuperchart(state.selectedCode, b.dataset.lid);
+          }
+          closeAllPopovers();
+        };
+      });
+    }
 
     // Sound packs (managed in unified Settings Center; optional popover fallback if present)
     syncSoundPopoverUI();
@@ -3827,16 +4474,15 @@
       } else if (state.skinId === "paper_light") {
         state.skinId = state.lastDarkSkinId || "tv_obsidian";
       }
-      $$("#chart-skin-list [data-skin]").forEach((x) => x.classList.toggle("active", x.dataset.skin === state.skinId));
     }
 
     savePrefs({ themeMode: state.themeMode, skinId: state.skinId, lastDarkSkinId: state.lastDarkSkinId });
 
-    if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
-    state.subCharts.forEach((c) => c.setSkin(state.skinId));
+    allActiveCharts().forEach((c) => c.setSkin?.(state.skinId));
 
-    // Re-render SVG charts in full details / hub / settings if active so light/dark states stay synced
+    // Re-render SVG charts in full details / financials / hub / settings if active so light/dark states stay synced
     if (state.activePane === "full_details") refreshRightFullDetails();
+    if (state.activePane === "financials") refreshRightFinancials();
     const cur = activeTab();
     if (cur && ["financials", "seasonality", "technicals", "options", "yield_curve", "settings"].includes(cur.type)) {
       renderHubStage(cur);
@@ -3883,7 +4529,7 @@
   function fmtShortlistDate(rawTime, tf) {
     const s = String(rawTime || "");
     if (!s) return "--";
-    if (["D", "W", "M", "1D", "1W", "1M"].includes(tf) || s.length <= 10) {
+    if (["D", "W", "M", "Y", "1D", "1W", "1M", "1Y"].includes(tf) || s.length <= 10) {
       const dPart = s.slice(0, 10);
       const parts = dPart.split("-");
       if (parts.length === 3) {
@@ -4115,24 +4761,34 @@
       state.skinId = patch.skinId;
       if (patch.skinId !== "paper_light") state.lastDarkSkinId = patch.skinId;
       savePrefs({ skinId: state.skinId, lastDarkSkinId: state.lastDarkSkinId });
-      $$("#chart-skin-list [data-skin]").forEach((x) => x.classList.toggle("active", x.dataset.skin === state.skinId));
-      if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
-      state.subCharts.forEach((c) => c.setSkin(state.skinId));
+      allActiveCharts().forEach((c) => c.setSkin?.(state.skinId));
     }
     if (patch.chartType !== undefined) {
       state.chartType = patch.chartType;
       savePrefs({ chartType: state.chartType });
-      $$("#chart-type-list [data-ctype]").forEach((x) => x.classList.toggle("active", x.dataset.ctype === state.chartType));
-      if (state.primaryChart) state.primaryChart.setChartType(state.chartType);
-      state.subCharts.forEach((c) => c.setChartType(state.chartType));
+      allActiveCharts().forEach((c) => c.setChartType?.(state.chartType));
     }
     if (patch.indicators !== undefined) {
       state.indicators = { ...state.indicators, ...patch.indicators };
       savePrefs({ indicators: state.indicators });
-      $$("#sc-ind-pop [data-ind]").forEach((chk) => {
-        chk.checked = Boolean(state.indicators[chk.dataset.ind]);
+      if (typeof window.QTIndicatorsPanel?.syncFromLegacy === "function") {
+        const syncedCfg = window.QTIndicatorsPanel.syncFromLegacy(state.indicators);
+        if (syncedCfg) state.indicatorConfig = syncedCfg;
+        else if (typeof window.QTIndicatorsPanel?.loadConfig === "function") {
+          state.indicatorConfig = window.QTIndicatorsPanel.loadConfig();
+        }
+      } else {
+        $$("#sc-ind-pop [data-ind]").forEach((chk) => {
+          chk.checked = Boolean(state.indicators[chk.dataset.ind]);
+        });
+      }
+      allActiveCharts().forEach((c) => {
+        if (state.indicatorConfig && typeof c.setIndicatorConfig === "function") {
+          c.setIndicatorConfig(state.indicatorConfig);
+        } else {
+          c.setIndicators?.(state.indicators);
+        }
       });
-      if (state.primaryChart) state.primaryChart.setIndicators(state.indicators);
     }
     if (patch.watchlistPosition !== undefined) {
       state.watchlistPosition = patch.watchlistPosition;
@@ -4276,6 +4932,7 @@
       prefs: {
         themeMode: state.themeMode,
         skinId: state.skinId,
+        chartType: state.chartType,
         polarity: state.polarity,
         density: state.density,
         watchlistColumns: state.watchlistColumns,
@@ -4340,8 +4997,11 @@
           if (p.themeMode && p.themeMode !== state.themeMode) applyThemeMode(p.themeMode, { keepSkin: true });
           if (p.skinId && p.skinId !== state.skinId) {
             state.skinId = p.skinId;
-            if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
-            state.subCharts.forEach((c) => c.setSkin(state.skinId));
+            allActiveCharts().forEach((c) => c.setSkin?.(state.skinId));
+          }
+          if (p.chartType && p.chartType !== state.chartType) {
+            state.chartType = p.chartType;
+            allActiveCharts().forEach((c) => c.setChartType?.(state.chartType));
           }
           if (p.polarity && p.polarity !== state.polarity) {
             state.polarity = p.polarity;
@@ -4373,7 +5033,15 @@
           if (msg.action === "bar_cut" && msg.cutTime) {
             state.barCutMode = true;
             state.barCutTime = msg.cutTime;
-            allActiveCharts().forEach((c) => c.setBarReplayCutoffTime(msg.cutTime));
+            const targetTf = msg.timeframe ? String(msg.timeframe) : null;
+            const synced = [];
+            allActiveCharts().forEach((c) => {
+              if (targetTf && String(c.timeframe || "D") !== targetTf) return;
+              const ok = c.setBarReplayCutoffTime?.(msg.cutTime, { requireInRange: true });
+              if (ok !== false) synced.push(c);
+            });
+            state.barCutSyncedCharts = synced;
+            if (synced[0]) state.barCutSourceChart = synced[0];
             updateReplayStripUI();
             refreshLiveModules(state.serverSnapshot);
           } else if (msg.action === "bar_exit") {
@@ -4499,6 +5167,7 @@
     { code: "15", name: "切换 15分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("15m") },
     { code: "30", name: "切换 30分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("30m") },
     { code: "60", name: "切换 60分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("60m") },
+    { code: "YY", name: "切换年K线 (Y)", tag: "周期", action: () => setActiveChartTimeframe("Y") },
     { code: "F10", name: "打开当前标的 7维财务资料", tag: "F10", action: () => openSubPageTab("financials", state.selectedCode, "overview") },
     { code: "SET", name: "打开统一设置中心", tag: "系统", action: () => openSettingsTab("all") },
   ];
@@ -4604,7 +5273,7 @@
       ["PageUp / PageDown", "东方财富经典翻股（上一只 / 下一只）"],
       ["0-9 / A-Z 盲打", "右下角弹出「键盘精灵」搜代码/拼音首字母"],
       ["F5 / Space", "分时图 ↔ 日K线 一键切换"],
-      ["F8", "循环切换周期 (1m/5m/15m/30m/60m/日/周/月)"],
+      ["F8", "循环切换周期 (1m/5m/15m/30m/60m/日/周/月/年)"],
       ["F10", "打开当前标的 7 维财务与基本面"],
       ["+ / -", "放大 / 缩小 K 线"],
       ["Home / End", "跳至最老 / 最新一根 K 线"],
@@ -4635,11 +5304,13 @@
       $("#custom-alert-modal")?.classList.add("hidden");
       $("#kbd-help-modal")?.classList.add("hidden");
       closeOAuthPoolModal();
-      if (state.primaryChart) {
-        state.primaryChart.clearCrosshair();
-        state.primaryChart.setTool("crosshair");
-        $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "crosshair"));
-      }
+      allActiveCharts().forEach((c) => {
+        c.clearSyncedHoverCut?.();
+        c.clearCrosshair?.();
+        c.setTool?.("crosshair");
+      });
+      $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "crosshair"));
+      window.QTReplayModal?.refresh?.();
       return true;
     }
 
@@ -4866,13 +5537,9 @@
       if (kwState.open && !e.target.closest("#kbd-wizard")) closeKeyboardWizard();
     });
 
-    // Superchart Toolbar
-    $("#sc-symbol-btn").onclick = () => openSearchModal("select");
-    $("#sc-compare-btn").onclick = async () => {
-      state.compareActive = !state.compareActive;
-      $("#sc-compare-btn").classList.toggle("active", state.compareActive);
-      await applyCompareIfActive(state.primaryChart);
-    };
+    // Superchart Toolbar (Slim 2-Zone Priority Architecture)
+    const symBtn = $("#sc-symbol-btn");
+    if (symBtn) symBtn.onclick = () => openSearchModal("select");
 
     $$("#sc-tf-group .sc-tf-btn").forEach((b) => {
       b.onclick = () => {
@@ -4884,36 +5551,12 @@
       };
     });
 
-    $("#sc-skin-btn").onclick = () => togglePopover("sc-skin-pop");
-    $("#sc-ind-btn").onclick = () => togglePopover("sc-ind-pop");
-    $("#btn-open-tv-tech").onclick = () => {
-      closeAllPopovers();
-      openSubPageTab("technicals", state.selectedCode);
-    };
-    $("#sc-fin-btn").onclick = () => openSubPageTab("financials", state.selectedCode, "overview");
-    $("#sc-alert-btn").onclick = () => openAlertStudioTab(null);
-
-    $("#sc-replay-btn").onclick = () => {
-      const docks = getEffectiveDocks();
-      const rpDockPos = ["bottom", "top", "left", "right"].find((p) => (docks[p] || []).includes("replay_console"));
-      if (rpDockPos && state.dockCollapsed[rpDockPos]) {
-        setDockCollapsed(rpDockPos, false);
-        pushToast("⏪ 已展开多视图回放控制台", "可自由切换回放视图、拖动进度条或发起多图同步剪断回放");
-        return;
-      }
-      if (state.serverSnapshot?.mode === "replay") {
-        if (hasActiveReplayConsole()) {
-          startQuickMultiBarReplay();
-        } else {
-          $("#sc-replay-strip").classList.toggle("hidden");
-        }
-      } else if (state.primaryChart) {
-        // Activate bar-cut tool on chart
-        allActiveCharts().forEach((c) => c.setTool("replay_cut"));
-        $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "replay_cut"));
-        pushToast("✂️ 多图 K 线剪断模式", "请点击图上任意一根历史 K 线，当前视图内所有图表将同步从该位置逐根回放");
-      }
-    };
+    const indBtn = $("#sc-ind-btn");
+    if (indBtn) indBtn.onclick = () => togglePopover("sc-ind-pop");
+    const moreBtn = $("#sc-tb-more-btn");
+    if (moreBtn) moreBtn.onclick = () => togglePopover("sc-tb-more-pop");
+    const alertBtn = $("#sc-alert-btn");
+    if (alertBtn) alertBtn.onclick = () => openAlertStudioTab(null);
 
     const btnShortlist = $("#sc-shortlist-btn");
     if (btnShortlist) {
@@ -4931,38 +5574,37 @@
     }
     initShortlistDrag();
 
-    $("#sc-ask-ai-btn").onclick = () => {
-      if (!state.primaryChart) return;
-      state.primaryChart.setTool("segment_ai");
-      $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "segment_ai"));
-      pushToast("✨ 选中 K 线段落问 AI", "请在 K 线图上按住鼠标左键横向拖动框选任意一段行情（日常也可直接按住 Shift 拖动）");
-    };
-
-    $("#sc-layout-btn").onclick = () => togglePopover("sc-layout-pop");
-    $("#sc-shot-btn").onclick = () => {
-      if (!state.primaryChart) return;
-      const url = state.primaryChart.exportPNG();
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${state.selectedCode}_${Date.now()}.png`;
-      a.click();
-    };
-    $("#sc-fs-btn").onclick = () => {
-      if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
-      else document.exitFullscreen().catch(() => {});
-    };
+    const layBtn = $("#sc-layout-btn");
+    if (layBtn) layBtn.onclick = () => togglePopover("sc-layout-pop");
+    const fsBtn = $("#sc-fs-btn");
+    if (fsBtn) {
+      fsBtn.onclick = () => {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      };
+    }
 
     // Left Drawing Rail
     $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => {
       b.onclick = () => {
         const tool = b.dataset.tool;
+        if (tool === "replay_cut") {
+          armReplayCutTool();
+          return;
+        }
         $$("#sc-draw-rail .draw-btn[data-tool]").forEach((x) => x.classList.toggle("active", x === b));
-        if (state.primaryChart) state.primaryChart.setTool(tool);
+        allActiveCharts().forEach((c) => {
+          c.clearSyncedHoverCut?.();
+          c.setTool?.(tool);
+        });
       };
     });
-    $("#btn-clear-drawings").onclick = () => {
-      if (state.primaryChart) state.primaryChart.clearDrawings();
-    };
+    const clearDrawBtn = $("#btn-clear-drawings");
+    if (clearDrawBtn) {
+      clearDrawBtn.onclick = () => {
+        if (state.primaryChart) state.primaryChart.clearDrawings();
+      };
+    }
 
     // Bottom Bar Ranges & Scales
     $$("#sc-range-btns .range-btn").forEach((b) => {
@@ -4988,10 +5630,13 @@
       if (state.primaryChart) state.primaryChart.resetAutoScale();
     };
 
-    // Replay Strip Controls (fallback bar when Replay Console dock is hidden)
-    $("#rp-play-btn").onclick = () => toggleReplayPlayPause();
-    $("#rp-step-btn").onclick = () => stepReplayForward();
-    $("#rp-exit-bar-btn").onclick = () => exitAllBarReplay(true);
+    // Legacy Replay Strip Controls (strip stays hidden in favor of window.QTReplayModal; keep safe guards)
+    const rpPlayBtn = $("#rp-play-btn");
+    if (rpPlayBtn) rpPlayBtn.onclick = () => toggleReplayPlayPause();
+    const rpStepBtn = $("#rp-step-btn");
+    if (rpStepBtn) rpStepBtn.onclick = () => stepReplayForward();
+    const rpExitBtn = $("#rp-exit-bar-btn");
+    if (rpExitBtn) rpExitBtn.onclick = () => exitAllBarReplay(true);
 
     const rpTrack = $("#sc-replay-strip .rp-track");
     if (rpTrack) {
@@ -4999,19 +5644,12 @@
       rpTrack.onclick = (e) => {
         const rect = rpTrack.getBoundingClientRect();
         const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-        if (state.barCutMode && state.primaryChart) {
-          const idx = Math.floor(ratio * Math.max(1, state.primaryChart.fullCandles.length - 1));
-          state.primaryChart.setBarReplayCutIndex(idx);
-          syncAllSubChartsToPrimaryCut(true);
-          updateReplayStripUI();
-        } else {
-          apiPost("/api/control", { action: "seek_pct", pct: ratio * 100 }).then(() => reloadActiveIntradayCharts(true));
-        }
+        seekReplayByFraction(ratio);
       };
     }
 
     $$(".rp-spd").forEach((b) => {
-      b.onclick = () => apiPost("/api/control", { action: "set_speed", speed: Number(b.dataset.spd) });
+      b.onclick = () => setReplaySpeed(Number(b.dataset.spd));
     });
     $$(".rp-seek").forEach((b) => {
       b.onclick = () => apiPost("/api/control", { action: "seek", time: b.dataset.seek }).then(() => reloadActiveIntradayCharts(true));
@@ -5635,6 +6273,14 @@
       }
     }
 
+    // Load enriched indicator config before mounting charts
+    if (typeof window.QTIndicatorsPanel?.loadConfig === "function") {
+      state.indicatorConfig = window.QTIndicatorsPanel.loadConfig();
+      if (state.indicatorConfig && typeof window.QTIndicatorsPanel?.toLegacyIndicators === "function") {
+        state.indicators = { ...state.indicators, ...window.QTIndicatorsPanel.toLegacyIndicators(state.indicatorConfig) };
+      }
+    }
+
     initMultiScreenCoordinator(qs);
     applyThemeMode(state.themeMode, { keepSkin: Boolean(qs.get("skin")) });
     applyDensityUI();
@@ -5644,6 +6290,13 @@
     buildStaticMenus();
     renderCustomViewsPopover();
     bindEvents();
+    initToolbarOverflowObserver();
+    window.QTIndexOverlay?.init?.({
+      buttonEl: $("#btn-index-overlay"),
+      getActiveCharts: () => allActiveCharts(),
+      getPrimaryChart: () => state.primaryChart,
+      getCurrentTf: () => activeTab()?.tf || "D",
+    });
     switchInspectorPane(state.activePane);
 
     try {

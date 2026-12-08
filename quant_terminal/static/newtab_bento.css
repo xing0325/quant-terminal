@@ -1,0 +1,998 @@
+/* ==========================================================================
+   New Tab Bento Spotlight, Settings Chart-Type Grid & Right Sidebar Financials
+   (Obsidian Dark + Daytime Light Theme Full Parity)
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. MINIMAL SUB-SECTION BREADCRUMB (Replaces removed .nt-top-tabs strip)
+   -------------------------------------------------------------------------- */
+.nt-sub-crumb {
+  height: 38px;
+  padding: 0 18px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.nt-crumb-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.nt-crumb-back:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--text-bright);
+}
+
+.nt-crumb-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.nt-crumb-sep {
+  color: var(--text-dim);
+  font-size: 12px;
+  user-select: none;
+}
+
+.nt-crumb-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-bright);
+  letter-spacing: 0.01em;
+}
+
+/* --------------------------------------------------------------------------
+   2. NEW TAB HUB REDESIGN: 3-TIER ZERO-DUPLICATION BENTO ARCHITECTURE
+   -------------------------------------------------------------------------- */
+.newtab-top {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 28px 28px 26px;
+}
+
+.newtab-hdr-row {
+  margin-bottom: 22px;
+}
+
+.newtab-search-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Section Eyebrow Headers */
+.nt-section-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.nt-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-bright);
+}
+
+.nt-section-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(41, 98, 255, 0.7);
+  flex-shrink: 0;
+}
+
+.nt-section-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* TIER 2: Distinctly Framed 3-Column Bento Spotlight Box (核心工作台) */
+.nt-spotlight-section {
+  position: relative;
+  border-radius: 14px;
+  border: 1px solid #222736;
+  background: linear-gradient(180deg, #0d1018 0%, #080a0f 100%);
+  padding: 16px 18px 18px;
+  margin-bottom: 26px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+
+.nt-spotlight-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nt-spot-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 11px;
+  border: 1px solid #222736;
+  background: #0c0f16;
+  padding: 16px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-main);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.2s ease,
+              box-shadow 0.2s ease,
+              background-color 0.2s ease;
+}
+
+/* Top Accent Hairline */
+.nt-spot-card::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--spot-accent, #2962ff) 0%, transparent 88%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+/* Cursor-Following Spotlight Glow */
+.nt-spot-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    var(--spot-glow, rgba(96, 165, 250, 0.16)),
+    transparent 72%
+  );
+  transition: opacity 0.22s ease;
+  z-index: 0;
+}
+
+.nt-spot-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.nt-spot-card:hover {
+  transform: translate3d(0, -3px, 0);
+  border-color: var(--spot-border, rgba(96, 165, 250, 0.55));
+  background: #10141f;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.52), 0 0 22px var(--spot-glow, rgba(59, 130, 246, 0.14));
+}
+
+.nt-spot-card:hover::before {
+  opacity: 1;
+}
+
+.nt-spot-card:focus-visible {
+  outline: 2px solid var(--spot-accent, var(--accent));
+  outline-offset: 2px;
+}
+
+.nt-spot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nt-spot-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  background: var(--spot-icon-bg, rgba(41, 98, 255, 0.14));
+  border: 1px solid var(--spot-border, rgba(41, 98, 255, 0.35));
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+  flex-shrink: 0;
+}
+
+.nt-spot-card:hover .nt-spot-icon {
+  transform: scale(1.06);
+}
+
+.nt-spot-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--spot-badge-bg, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--spot-border, #2d3340);
+  color: var(--spot-badge-fg, var(--text-bright));
+  white-space: nowrap;
+}
+
+.nt-spot-badge-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--spot-accent, var(--accent));
+}
+
+.nt-spot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nt-spot-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-bright);
+  line-height: 1.3;
+}
+
+.nt-spot-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-spot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.nt-spot-arrow {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+
+.nt-spot-card:hover .nt-spot-arrow {
+  transform: translateX(4px);
+  color: var(--spot-accent, var(--accent));
+}
+
+/* TIER 3: 6 Chart Layouts (Clean 3x2 Symmetric Grid) */
+.newtab-layouts-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+/* TIER 4: 10 Research & Market Tools (Clean 5x2 Symmetric Grid) */
+.newtab-tools-section {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 26px 28px 54px;
+}
+
+.newtab-tools-section .newtab-grid-wrap {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 1120px) {
+  .newtab-tools-section .newtab-grid-wrap {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 920px) {
+  .nt-spotlight-grid {
+    grid-template-columns: 1fr;
+  }
+  .newtab-layouts-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .newtab-top {
+    padding: 20px 16px 18px;
+  }
+  .newtab-tools-section {
+    padding: 20px 16px 40px;
+  }
+  .newtab-layouts-row,
+  .newtab-tools-section .newtab-grid-wrap {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. SETTINGS APPEARANCE: K-LINE CHART TYPE SELECTOR GRID
+   -------------------------------------------------------------------------- */
+.settings-ctype-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-ctype-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.settings-ctype-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.settings-ctype-btn.active {
+  border-color: var(--accent);
+  background: rgba(41, 98, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(41, 98, 255, 0.22);
+}
+
+.settings-ctype-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ctype-glyph {
+  width: 34px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-sub);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-main);
+  flex-shrink: 0;
+}
+
+.settings-ctype-btn.active .ctype-glyph {
+  border-color: rgba(41, 98, 255, 0.55);
+  background: rgba(41, 98, 255, 0.15);
+  color: #60a5fa;
+}
+
+.ctype-lbl-main {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-bright);
+  line-height: 1.25;
+}
+
+.ctype-lbl-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+@media (max-width: 780px) {
+  .settings-ctype-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --------------------------------------------------------------------------
+   4. RIGHT SIDEBAR COMPACT FINANCIALS PANEL (.rf-pane) - 324px Obsidian
+   -------------------------------------------------------------------------- */
+.rf-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-panel);
+  color: var(--text-main);
+  overflow: hidden;
+}
+
+.rf-sticky-hdr {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.rf-hdr-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.rf-full-btn {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(41, 98, 255, 0.42);
+  background: rgba(41, 98, 255, 0.14);
+  color: #60a5fa;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.rf-full-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.rf-full-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.rf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rf-meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.rf-meta-ind {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 2x3 Compact Core Valuation Grid */
+.rf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.rf-kpi-card {
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.rf-kpi-card.rf-kpi-pe {
+  cursor: help;
+}
+
+.rf-kpi-card.rf-kpi-pe:hover,
+.rf-kpi-card.rf-kpi-pe:focus-visible {
+  border-color: rgba(41, 98, 255, 0.55);
+  background: rgba(41, 98, 255, 0.08);
+  outline: none;
+}
+
+.rf-kpi-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.rf-pe-hint {
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(41, 98, 255, 0.16);
+  color: #60a5fa;
+  font-weight: 600;
+}
+
+.rf-kpi-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rf-kpi-card.rf-kpi-pe .rf-kpi-val {
+  text-decoration: underline dotted rgba(96, 165, 250, 0.55);
+  text-underline-offset: 3px;
+}
+
+/* Sections */
+.rf-section {
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-sub);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rf-sec-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rf-sec-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.rf-freq-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.rf-freq-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.rf-freq-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+/* Revenue & Net Income Mini Horizontal Bars */
+.rf-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.rf-legend-items {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rf-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.rf-trend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rf-trend-row {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 8px;
+  align-items: center;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.rf-trend-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.rf-period-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.rf-bars-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rf-bar-line {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.rf-bar-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  min-width: 38px;
+}
+
+.rf-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  min-width: 3px;
+  transition: width 0.25s ease;
+}
+
+.rf-bar-fill.rev {
+  background: linear-gradient(90deg, #2962ff, #60a5fa);
+}
+
+.rf-bar-fill.ni {
+  background: linear-gradient(90deg, #089981, #26c6da);
+}
+
+.rf-bar-fill.ni-neg {
+  background: #f23645;
+}
+
+.rf-bar-val {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-bright);
+  text-align: right;
+  min-width: 48px;
+}
+
+.rf-bar-yoy {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: right;
+  min-width: 46px;
+}
+
+/* Profitability & Cashflow Key-Value Rows */
+.rf-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rf-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  font-size: 11.5px;
+}
+
+.rf-kv-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.rf-kv-lbl {
+  color: var(--text-muted);
+}
+
+.rf-kv-val {
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+/* Quick Jump Chips (3x2 Grid) */
+.rf-chips-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rf-chip-btn {
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.rf-chip-btn:hover {
+  border-color: var(--accent);
+  background: rgba(41, 98, 255, 0.14);
+  color: var(--text-bright);
+}
+
+.rf-chip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Skeleton & Error States */
+@keyframes rfPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.rf-skel-block {
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  animation: rfPulse 1.3s ease-in-out infinite;
+}
+
+.rf-error-box {
+  padding: 20px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* --------------------------------------------------------------------------
+   5. COMPLETE LIGHT THEME OVERRIDES (body.tv-light)
+   -------------------------------------------------------------------------- */
+body.tv-light .nt-sub-crumb {
+  background: #f8fafc;
+  border-bottom-color: #dde3ec;
+}
+
+body.tv-light .nt-crumb-back {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+body.tv-light .nt-crumb-back:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+body.tv-light .nt-crumb-title,
+body.tv-light .nt-section-title,
+body.tv-light .nt-spot-title {
+  color: #0f172a;
+}
+
+body.tv-light .nt-spotlight-section {
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  border-color: #d6dfec;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+body.tv-light .nt-spot-card {
+  background: #ffffff;
+  border-color: #dde3ec;
+  color: #1e293b;
+}
+
+body.tv-light .nt-spot-card:hover {
+  background: #ffffff;
+  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.09);
+}
+
+body.tv-light .nt-spot-icon {
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+body.tv-light .nt-spot-badge {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+body.tv-light .nt-spot-foot {
+  border-top-color: #e2e8f0;
+}
+
+body.tv-light .settings-ctype-btn {
+  background: #ffffff;
+  border-color: #dde3ec;
+  color: #1e293b;
+}
+
+body.tv-light .settings-ctype-btn:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+body.tv-light .settings-ctype-btn.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.16);
+}
+
+body.tv-light .ctype-glyph {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+body.tv-light .settings-ctype-btn.active .ctype-glyph {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+body.tv-light .ctype-lbl-main {
+  color: #0f172a;
+}
+
+body.tv-light .rf-pane,
+body.tv-light .rf-sticky-hdr {
+  background: #f8fafc;
+}
+
+body.tv-light .rf-sticky-hdr {
+  border-bottom-color: #dde3ec;
+}
+
+body.tv-light .rf-hdr-title,
+body.tv-light .rf-kpi-val,
+body.tv-light .rf-sec-title,
+body.tv-light .rf-bar-val,
+body.tv-light .rf-kv-val,
+body.tv-light .rf-period-lbl {
+  color: #0f172a;
+}
+
+body.tv-light .rf-full-btn {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+body.tv-light .rf-full-btn:hover {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+body.tv-light .rf-kpi-card {
+  background: #ffffff;
+  border-color: #dde3ec;
+}
+
+body.tv-light .rf-kpi-card.rf-kpi-pe:hover,
+body.tv-light .rf-kpi-card.rf-kpi-pe:focus-visible {
+  background: #eff6ff;
+  border-color: #2563eb;
+}
+
+body.tv-light .rf-pe-hint {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+body.tv-light .rf-section {
+  background: #ffffff;
+  border-color: #dde3ec;
+}
+
+body.tv-light .rf-freq-seg {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+body.tv-light .rf-bar-track {
+  background: #e2e8f0;
+}
+
+body.tv-light .rf-trend-row,
+body.tv-light .rf-kv-row {
+  border-color: #eef2f6;
+}
+
+body.tv-light .rf-chip-btn {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+body.tv-light .rf-chip-btn:hover {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+body.tv-light .rf-skel-block {
+  background: #e2e8f0;
+}
+
+/* Reduced Motion Respect */
+@media (prefers-reduced-motion: reduce) {
+  .nt-spot-card,
+  .nt-spot-icon,
+  .nt-spot-arrow,
+  .rf-bar-fill,
+  .rf-skel-block {
+    transition: none;
+    animation: none;
+  }
+}

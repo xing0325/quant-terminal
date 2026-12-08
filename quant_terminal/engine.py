@@ -5,7 +5,15 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+try:
+    from zoneinfo import ZoneInfo
+
+    _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+except Exception:  # pragma: no cover
+    _SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 from .analytics import MarketAnalytics
 from .backtest import STRATEGY_PRESETS, run_backtest
@@ -17,6 +25,7 @@ from .config import (
     GLOBAL_BENCHMARKS,
     INDEX_CODES,
     TerminalConfig,
+    resolve_data_source,
 )
 from .custom_alerts import CustomAlertManager, VALID_PERIODS, clean_block_spec, describe_rule, evaluate_block_spec
 from .financials_service import (
@@ -43,8 +52,33 @@ from .indicators import (
 from .gpt_oauth_pool import GPTOAuthPoolManager
 from .llm_assistant import LLMAssistant
 from .models import Tick
+from .public_market_client import PublicMarketClient, _to_eastmoney_secid
 from .storage import TickStore
 from .ths_client import THSClient
+
+
+def _cn_now(now_dt: datetime | None = None) -> datetime:
+    if now_dt is None:
+        return datetime.now(_SHANGHAI_TZ)
+    if now_dt.tzinfo is None:
+        return now_dt.replace(tzinfo=_SHANGHAI_TZ)
+    return now_dt.astimezone(_SHANGHAI_TZ)
+
+
+def _cn_today_str(now_dt: datetime | None = None) -> str:
+    return _cn_now(now_dt).strftime("%Y-%m-%d")
+
+
+def is_cn_trading_session(now_dt: datetime | None = None) -> bool:
+    """Return True when Beijing time is inside Mainland A-share trading hours.
+
+    Mon-Fri AND (09:14 <= HH:MM <= 11:36 OR 12:54 <= HH:MM <= 15:08).
+    """
+    dt = _cn_now(now_dt)
+    if dt.weekday() >= 5:
+        return False
+    hhmm = (dt.hour, dt.minute)
+    return ((9, 14) <= hhmm <= (11, 36)) or ((12, 54) <= hhmm <= (15, 8))
 
 
 def _cn_pinyin_initials(text: str) -> str:
@@ -195,7 +229,15 @@ class MarketDataEngine:
         self._seek_pct: float | None = None
         self._step_budget: int = 0
         self._worker: threading.Thread | None = None
-        self._live_client: THSClient | None = None
+        self._live_client: THSClient | PublicMarketClient | None = None
+        self.data_source: str = resolve_data_source(config)
+        self._synthetic_bar_keys: set[tuple[str, str]] = set()
+        self._on_demand_bar_fetch_ts: dict[tuple[str, str], float] = {}
+        self._wake_gap_seconds: float = 45.0
+        self._off_hours_sleep: float = 30.0
+        self._login_retry_interval: float = 5.0
+        self._min_public_poll_interval: float = 1.5
+        self.wake_recovery_count: int = 0
 
         # Cached datasets & full-market symbol directory (~5,600+ instruments)
         self.fundamentals: dict[str, dict[str, Any]] = {}
@@ -316,6 +358,9 @@ class MarketDataEngine:
                     u = self.universe_map[c]
                     if u.get("last", 0) > 0:
                         bars = synthesize_bars_from_anchor(c, u["last"], u.get("pct", 0.0), tf, td, count=260)
+                        self._synthetic_bar_keys.add((c, tf))
+                elif bars:
+                    self._synthetic_bar_keys.discard((c, tf))
                 self.bars_cache[(c, tf)] = bars
                 if tf == "D" and bars:
                     if self.mode == "replay" and self.trade_date:
@@ -347,6 +392,7 @@ class MarketDataEngine:
                         self.store.save_bars(code, "D", bars_d)
                         with self._lock:
                             self.bars_cache[(code, "D")] = bars_d
+                            self._synthetic_bar_keys.discard((code, "D"))
                             self.analytics.load_daily_history({code: bars_d})
                         fetched_live = True
                     for iv, tf in ((5, "5m"), (15, "15m"), (60, "60m")):
@@ -355,6 +401,7 @@ class MarketDataEngine:
                             self.store.save_bars(code, tf, mb)
                             with self._lock:
                                 self.bars_cache[(code, tf)] = mb
+                                self._synthetic_bar_keys.discard((code, tf))
                 except Exception:
                     pass
 
@@ -363,16 +410,28 @@ class MarketDataEngine:
                 bars_d = self.store.load_bars(code, "D", limit=1800)
                 anchor_px = float(u.get("last") or (st.last_tick.latest if st.last_tick else 25.0))
                 anchor_pct = float(u.get("pct") or 0.0)
+                synth_d = False
                 if not bars_d:
                     bars_d = synthesize_bars_from_anchor(code, anchor_px, anchor_pct, "D", td, count=300)
+                    synth_d = True
                 with self._lock:
                     self.bars_cache[(code, "D")] = bars_d
+                    if synth_d:
+                        self._synthetic_bar_keys.add((code, "D"))
+                    else:
+                        self._synthetic_bar_keys.discard((code, "D"))
                     self.analytics.load_daily_history({code: bars_d})
                     for tf in ("60m", "15m", "5m"):
                         mb = self.store.load_bars(code, tf, limit=400)
+                        synth_m = False
                         if not mb:
                             mb = synthesize_bars_from_anchor(code, anchor_px, anchor_pct, tf, td, count=180)
+                            synth_m = True
                         self.bars_cache[(code, tf)] = mb
+                        if synth_m:
+                            self._synthetic_bar_keys.add((code, tf))
+                        else:
+                            self._synthetic_bar_keys.discard((code, tf))
         return code
 
     # ---- Controls ----
@@ -602,9 +661,10 @@ class MarketDataEngine:
         st = self.analytics.states.get(code)
         if st is None:
             return None
-        if period in ("D", "W", "M"):
+        if period in ("D", "1D", "W", "1W", "M", "1M", "Y", "1Y"):
+            norm_p = {"1D": "D", "1W": "W", "1M": "M", "1Y": "Y"}.get(period, period)
             merged = merge_live_daily_bar(st.hist_daily, st.last_tick)
-            bars = aggregate_daily_bars(merged, period) if period in ("W", "M") else merged
+            bars = aggregate_daily_bars(merged, norm_p) if norm_p in ("W", "M", "Y") else merged
             return [float(b["close"]) for b in bars[-120:]] if bars else None
         raw = self.bars_cache.get((code, "15m" if period == "30m" else period), [])
         if self.mode == "replay" and self.market_clock and self.market_clock != "--:--:--":
@@ -754,47 +814,202 @@ class MarketDataEngine:
             idx += 1
 
     # ---- Live Worker ----
+    def _create_live_client(self) -> tuple[str, THSClient | PublicMarketClient]:
+        source = resolve_data_source(self.config)
+        self.data_source = source
+        if source == "ifind":
+            return source, THSClient(self.config.username, self.config.password)
+        return source, PublicMarketClient()
+
+    def _merge_fundamentals_safe(self, td: str, funda: dict[str, dict[str, Any]]) -> None:
+        """Merge live fundamentals without wiping cached ROE, industry, or concepts."""
+        if not funda:
+            return
+        merged_updates: dict[str, dict[str, Any]] = {}
+        with self._lock:
+            for c, fd in funda.items():
+                if not fd:
+                    continue
+                prev = dict(self.fundamentals.get(c, {}))
+                merged = dict(prev)
+                for k, v in fd.items():
+                    if k == "roe_ttm":
+                        # Preserve previously stored non-zero ROE if new source only provides 0 or estimate
+                        if prev.get("roe_ttm") not in (None, "", 0, 0.0) and self.data_source == "public":
+                            continue
+                        if v not in (None, "", 0, 0.0):
+                            merged[k] = v
+                    elif v not in (None, "", 0, 0.0, [], "--"):
+                        merged[k] = v
+                    elif k not in merged:
+                        merged[k] = v
+                if td:
+                    merged["trade_date"] = td
+                merged_updates[c] = merged
+            self.fundamentals.update(merged_updates)
+        if merged_updates:
+            self.store.save_fundamentals(td, merged_updates)
+
+    def _refresh_live_daily_bars(
+        self,
+        client: THSClient | PublicMarketClient,
+        codes: list[str],
+        td: str,
+    ) -> bool:
+        try:
+            daily_map = client.fetch_daily_bars(codes, td, lookback_days=1850)
+        except Exception:
+            return False
+        if not daily_map:
+            return False
+        saved_any = False
+        with self._lock:
+            for c, bars in daily_map.items():
+                if bars:
+                    self.store.save_bars(c, "D", bars)
+                    self.bars_cache[(c, "D")] = bars
+                    self._synthetic_bar_keys.discard((c, "D"))
+                    saved_any = True
+            if saved_any:
+                self.analytics.load_daily_history(daily_map)
+        return saved_any
+
+    def _maybe_hydrate_live_bars(self, c: str, norm_tf: str) -> None:
+        """Lazily hydrate real daily/minute bars on demand for searched A-shares in public live mode."""
+        if self.mode != "live":
+            return
+        cli = self._live_client
+        if not isinstance(cli, PublicMarketClient) or not cli.is_logged_in:
+            return
+        if _to_eastmoney_secid(c) is None:
+            return
+
+        now = time.time()
+        with self._lock:
+            td = self.trade_date or ""
+            bars_d = self.bars_cache.get((c, "D"), [])
+            is_synth_d = (c, "D") in self._synthetic_bar_keys
+            real_count_d = 0 if is_synth_d else len(bars_d)
+            latest_d = bars_d[-1]["time"][:10] if (bars_d and not is_synth_d) else ""
+            last_fetch_d = self._on_demand_bar_fetch_ts.get((c, "D"), 0.0)
+            need_daily = (
+                real_count_d < 30 or (bool(td) and latest_d < td)
+            ) and (now - last_fetch_d >= 300.0)
+            if need_daily:
+                self._on_demand_bar_fetch_ts[(c, "D")] = now
+
+        if need_daily:
+            try:
+                d_map = cli.fetch_daily_bars([c], td or _cn_today_str(), lookback_days=1850)
+                if d_map.get(c):
+                    bars_new = d_map[c]
+                    self.store.save_bars(c, "D", bars_new)
+                    with self._lock:
+                        self.bars_cache[(c, "D")] = bars_new
+                        self._synthetic_bar_keys.discard((c, "D"))
+                        self.analytics.load_daily_history({c: bars_new})
+            except Exception:
+                pass
+
+        min_spec: tuple[str, int] | None = None
+        if norm_tf in ("1m", "5m"):
+            min_spec = ("5m", 5)
+        elif norm_tf in ("15m", "30m"):
+            min_spec = ("15m", 15)
+        elif norm_tf in ("60m", "2h", "4h"):
+            min_spec = ("60m", 60)
+
+        if min_spec is not None:
+            target_tf, interval_min = min_spec
+            with self._lock:
+                td = self.trade_date or ""
+                bars_m = self.bars_cache.get((c, target_tf), [])
+                is_synth_m = (c, target_tf) in self._synthetic_bar_keys
+                real_count_m = 0 if is_synth_m else len(bars_m)
+                latest_m = bars_m[-1]["time"][:10] if (bars_m and not is_synth_m) else ""
+                last_fetch_m = self._on_demand_bar_fetch_ts.get((c, target_tf), 0.0)
+                need_min = (
+                    real_count_m < 30 or (bool(td) and latest_m < td)
+                ) and (now - last_fetch_m >= 300.0)
+                if need_min:
+                    self._on_demand_bar_fetch_ts[(c, target_tf)] = now
+
+            if need_min:
+                try:
+                    mb = cli.fetch_minute_bars(c, interval_min, td or _cn_today_str(), lookback_days=16)
+                    if mb:
+                        self.store.save_bars(c, target_tf, mb)
+                        with self._lock:
+                            self.bars_cache[(c, target_tf)] = mb
+                            self._synthetic_bar_keys.discard((c, target_tf))
+                except Exception:
+                    pass
+
     def _run_live(self) -> None:
         self.feed_status = "CONNECTING"
-        client = THSClient(self.config.username, self.config.password)
+        source, client = self._create_live_client()
         try:
-            code, login_ms = client.login()
-            if code not in (0, -201):
-                self.feed_status = "OFFLINE_CACHE"
-                self.last_error = f"iFinD未连接(code={code})，已自动启用本地缓存模式"
-                return
+            login_ms = 0.0
+            if source == "ifind":
+                code, login_ms = client.login()
+                if code not in (0, -201):
+                    self.feed_status = "OFFLINE_CACHE"
+                    self.last_error = f"iFinD未连接(code={code})，已自动启用本地缓存模式"
+                    return
+            else:
+                # For public source, retry login transiently (e.g., Mac booted before Wi-Fi connected)
+                while not self._stop_event.is_set():
+                    try:
+                        code, login_ms = client.login()
+                        if code in (0, -201):
+                            break
+                        self.feed_status = "RECONNECTING"
+                        self.last_error = f"公开行情初始化重试中(code={code})"
+                    except Exception as exc:
+                        self.feed_status = "RECONNECTING"
+                        self.last_error = f"公开行情连接重试中: {exc}"
+                    if self._stop_event.wait(self._login_retry_interval):
+                        return
+                if self._stop_event.is_set():
+                    return
 
             self._live_client = client
+            td = self.trade_date or _cn_today_str()
             with self._lock:
                 self.latencies_ms.append(login_ms)
                 self.quota_info = client.get_quota_stats()
-                td = client.get_latest_trading_day()
+
+            try:
+                fetched_td = client.get_latest_trading_day()
+                if fetched_td:
+                    td = fetched_td
+            except Exception as exc:
+                with self._lock:
+                    self.last_error = str(exc)
+
+            with self._lock:
                 self.trade_date = td
                 wl_codes = [it["code"] for it in self.store.load_watchlist_items()]
                 poll_codes = list(dict.fromkeys([*self.config.codes, *wl_codes]))
+
+            try:
                 fetched_names = client.fetch_names(poll_codes)
-                self.names.update(fetched_names)
-                for c, nm in fetched_names.items():
-                    self.analytics.ensure_symbol(c, nm)
                 limits = client.fetch_limits(poll_codes)
+                with self._lock:
+                    self.names.update(fetched_names)
+                    for c, nm in fetched_names.items():
+                        self.analytics.ensure_symbol(c, nm)
                 self.store.upsert_symbols(self.names, limits)
+            except Exception as exc:
+                with self._lock:
+                    self.last_error = str(exc)
 
             # Refresh 5-year daily bars, fundamentals, full A-share heatmap & ETF heatmap on startup
-            try:
-                daily_map = client.fetch_daily_bars(poll_codes, td, lookback_days=1850)
-                with self._lock:
-                    for c, bars in daily_map.items():
-                        if bars:
-                            self.store.save_bars(c, "D", bars)
-                            self.bars_cache[(c, "D")] = bars
-                    self.analytics.load_daily_history(daily_map)
-            except Exception:
-                pass
+            pending_bar_refresh = not self._refresh_live_daily_bars(client, poll_codes, td)
+
             try:
                 funda = client.fetch_fundamentals(poll_codes, td)
-                self.store.save_fundamentals(td, funda)
-                with self._lock:
-                    self.fundamentals.update(funda)
+                self._merge_fundamentals_safe(td, funda)
             except Exception:
                 pass
             try:
@@ -827,68 +1042,165 @@ class MarketDataEngine:
             last_sentiment_ts = 0.0
             last_ann_ts = 0.0
             poll_count = 0
+            last_loop_wall = time.time()
+            last_cn_date = _cn_today_str()
+            needs_sync = True
+            did_off_hours_sync = False
+            prev_in_session = is_cn_trading_session()
 
             while not self._stop_event.is_set():
                 if not self._pause_event.is_set():
-                    time.sleep(0.1)
+                    self._stop_event.wait(0.1)
                     continue
 
-                cycle_start = time.perf_counter()
-                try:
-                    wl_codes_now = [it["code"] for it in self.store.load_watchlist_items()]
-                    active_codes = list(dict.fromkeys([*self.config.codes, *wl_codes_now, self.selected_code]))
-                    ticks, rtt_ms, dvol = client.fetch_realtime_batch(active_codes, self.names)
+                now_wall = time.time()
+                cn_today = _cn_today_str()
+                wall_gap = now_wall - last_loop_wall
+                woke_from_sleep = wall_gap > self._wake_gap_seconds
+                date_rolled = bool(td and cn_today > td and cn_today != last_cn_date)
+                last_loop_wall = now_wall
+
+                if woke_from_sleep or date_rolled:
+                    reason_cn = "系统休眠唤醒" if woke_from_sleep else "交易日跨天"
+                    print(
+                        f"[live] 检测到{reason_cn} (gap={wall_gap:.1f}s, cn_date={cn_today})，自动恢复行情与日K...",
+                        flush=True,
+                    )
+                    last_sig.clear()
+                    needs_sync = True
+                    did_off_hours_sync = False
+                    last_cn_date = cn_today
+                    pending_bar_refresh = True
                     with self._lock:
-                        self.latencies_ms.append(rtt_ms)
-                        self.session_data_vol += dvol
-                        self.last_error = ""
-
-                    changed: list[Tick] = []
-                    for tk in ticks:
-                        sig = (tk.ts, tk.latest, tk.volume)
-                        if last_sig.get(tk.code) != sig:
-                            last_sig[tk.code] = sig
-                            changed.append(tk)
-                            self._dispatch_tick(tk, emit_alerts=True)
-
-                    if self.config.record_live and changed:
-                        self.store.save_ticks(changed)
-
-                    now = time.time()
-                    if now - last_sentiment_ts >= 30.0:
-                        last_sentiment_ts = now
-                        try:
-                            sent = client.fetch_market_sentiment(self.trade_date or td)
+                        self.wake_recovery_count += 1
+                    try:
+                        new_td = client.get_latest_trading_day()
+                        if new_td:
+                            td = new_td
                             with self._lock:
-                                self.market_sentiment = sent
-                            self.store.save_market_sentiment(self.trade_date or td, sent)
-                        except Exception:
-                            pass
-                    if now - last_ann_ts >= 120.0:
-                        last_ann_ts = now
-                        try:
-                            anns = client.fetch_announcements(active_codes, self.trade_date or td)
-                            if anns:
-                                self.store.save_announcements(anns)
-                                with self._lock:
-                                    self.announcements = self.store.load_announcements(limit=120)
-                        except Exception:
-                            pass
-
-                    poll_count += 1
-                    if poll_count % 30 == 0:
+                                self.trade_date = td
+                    except Exception as exc:
                         with self._lock:
-                            self.quota_info = client.get_quota_stats()
-                except Exception as e:
-                    self.last_error = str(e)
+                            self.last_error = str(exc)
 
-                elapsed = time.perf_counter() - cycle_start
-                wait_s = max(0.05, self.config.poll_interval - elapsed)
+                    wl_codes_wake = [it["code"] for it in self.store.load_watchlist_items()]
+                    wake_codes = list(dict.fromkeys([*self.config.codes, *wl_codes_wake, self.selected_code]))
+                    if self._refresh_live_daily_bars(client, wake_codes, td):
+                        pending_bar_refresh = False
+                    last_loop_wall = time.time()
+
+                in_session = is_cn_trading_session()
+                if in_session and not prev_in_session:
+                    # Trading session just opened (e.g. 09:14 AM or 12:54 PM)
+                    did_off_hours_sync = False
+                    needs_sync = True
+                    last_sig.clear()
+                    pending_bar_refresh = True
+                prev_in_session = in_session
+
+                should_poll = in_session or needs_sync or (not did_off_hours_sync)
+                cycle_start = time.perf_counter()
+
+                if should_poll:
+                    try:
+                        wl_codes_now = [it["code"] for it in self.store.load_watchlist_items()]
+                        active_codes = list(dict.fromkeys([*self.config.codes, *wl_codes_now, self.selected_code]))
+                        ticks, rtt_ms, dvol = client.fetch_realtime_batch(active_codes, self.names)
+                        with self._lock:
+                            self.latencies_ms.append(rtt_ms)
+                            self.session_data_vol += int(dvol)
+                            self.last_error = ""
+                            self.feed_status = "LIVE"
+
+                        changed: list[Tick] = []
+                        newest_td = td
+                        for tk in ticks:
+                            if tk.trade_date and tk.trade_date > newest_td:
+                                newest_td = tk.trade_date
+                            sig = (tk.ts, tk.latest, tk.volume)
+                            if last_sig.get(tk.code) != sig:
+                                last_sig[tk.code] = sig
+                                changed.append(tk)
+                                self._dispatch_tick(tk, emit_alerts=True)
+
+                        if newest_td and newest_td != td:
+                            td = newest_td
+                            with self._lock:
+                                self.trade_date = td
+
+                        if self.config.record_live and changed:
+                            self.store.save_ticks(changed)
+
+                        if pending_bar_refresh:
+                            try:
+                                new_td = client.get_latest_trading_day()
+                                if new_td:
+                                    td = new_td
+                                    with self._lock:
+                                        self.trade_date = td
+                            except Exception:
+                                pass
+                            if self._refresh_live_daily_bars(client, active_codes, td):
+                                pending_bar_refresh = False
+
+                        if needs_sync:
+                            try:
+                                funda = client.fetch_fundamentals(active_codes, self.trade_date or td)
+                                self._merge_fundamentals_safe(self.trade_date or td, funda)
+                            except Exception:
+                                pass
+
+                        now = time.time()
+                        if now - last_sentiment_ts >= 30.0:
+                            last_sentiment_ts = now
+                            try:
+                                sent = client.fetch_market_sentiment(self.trade_date or td)
+                                if sent and sent.get("sectors"):
+                                    with self._lock:
+                                        self.market_sentiment = sent
+                                    self.store.save_market_sentiment(self.trade_date or td, sent)
+                            except Exception:
+                                pass
+                        if now - last_ann_ts >= 120.0:
+                            last_ann_ts = now
+                            try:
+                                anns = client.fetch_announcements(active_codes, self.trade_date or td)
+                                if anns:
+                                    self.store.save_announcements(anns)
+                                    with self._lock:
+                                        self.announcements = self.store.load_announcements(limit=120)
+                            except Exception:
+                                pass
+
+                        poll_count += 1
+                        if poll_count == 1 or poll_count % 30 == 0:
+                            with self._lock:
+                                self.quota_info = client.get_quota_stats()
+
+                        needs_sync = False
+                        if not in_session:
+                            did_off_hours_sync = True
+                    except Exception as e:
+                        with self._lock:
+                            self.last_error = str(e)
+                            self.feed_status = "RECONNECTING"
+                        needs_sync = True
+
+                eff_poll = (
+                    max(self._min_public_poll_interval, self.config.poll_interval)
+                    if source == "public"
+                    else self.config.poll_interval
+                )
+                if not in_session and did_off_hours_sync and self.feed_status != "RECONNECTING":
+                    wait_s = self._off_hours_sleep
+                else:
+                    elapsed = time.perf_counter() - cycle_start
+                    wait_s = max(0.05, eff_poll - elapsed)
                 self._stop_event.wait(wait_s)
         finally:
             self._live_client = None
             client.logout()
-            if self.feed_status == "LIVE":
+            if self.feed_status in ("LIVE", "RECONNECTING", "CONNECTING"):
                 self.feed_status = "STOPPED"
 
     # ---- Chart & Multi-Timeframe Data API ----
@@ -899,15 +1211,15 @@ class MarketDataEngine:
             if st is None:
                 return []
 
-            if timeframe in ("D", "1D", "W", "1W", "M", "1M"):
-                norm_tf = {"1D": "D", "1W": "W", "1M": "M"}.get(timeframe, timeframe)
+            if timeframe in ("D", "1D", "W", "1W", "M", "1M", "Y", "1Y"):
+                norm_tf = {"1D": "D", "1W": "W", "1M": "M", "1Y": "Y"}.get(timeframe, timeframe)
                 raw_d = self.bars_cache.get((c, "D"), st.hist_daily)
                 if self.mode == "replay" and self.trade_date:
                     base_d = [b for b in raw_d if b["time"][:10] < self.trade_date]
                     merged = merge_live_daily_bar(base_d or raw_d, st.last_tick)
                 else:
                     merged = merge_live_daily_bar(raw_d, st.last_tick)
-                series = aggregate_daily_bars(merged, norm_tf) if norm_tf in ("W", "M") else merged
+                series = aggregate_daily_bars(merged, norm_tf) if norm_tf in ("W", "M", "Y") else merged
                 return series[-limit:] if limit else series
 
             if timeframe in ("2h", "4h"):
@@ -944,7 +1256,8 @@ class MarketDataEngine:
 
     def get_chart_data(self, code: str, timeframe: str = "D", limit: int = 360) -> dict[str, Any]:
         c = self._ensure_symbol_loaded(code)
-        norm_tf = {"1D": "D", "1W": "W", "1M": "M", "1h": "60m"}.get(timeframe, timeframe)
+        norm_tf = {"1D": "D", "1W": "W", "1M": "M", "1Y": "Y", "1h": "60m"}.get(timeframe, timeframe)
+        self._maybe_hydrate_live_bars(c, norm_tf)
         with self._lock:
             st = self.analytics.states.get(c)
             if st is None:
@@ -975,8 +1288,8 @@ class MarketDataEngine:
                 return out_1m
 
         bars = self._get_bars_for_tf(c, norm_tf if norm_tf != "1m" else "5m", limit=limit)
-        series_tf = "D" if norm_tf in ("D", "W", "M") else norm_tf
-        out = compute_series_indicators(bars, timeframe=norm_tf if norm_tf in ("D", "W", "M") else series_tf)
+        series_tf = "D" if norm_tf in ("D", "W", "M", "Y") else norm_tf
+        out = compute_series_indicators(bars, timeframe=norm_tf if norm_tf in ("D", "W", "M", "Y") else series_tf)
         with self._lock:
             st = self.analytics.states.get(c)
             if norm_tf == "D" and st and st.daily_tech:
@@ -1205,6 +1518,8 @@ class MarketDataEngine:
             "W": "W",
             "1M": "M",
             "M": "M",
+            "1Y": "Y",
+            "Y": "Y",
         }
         norm = tf_map.get(timeframe, "D")
         bars = self._get_bars_for_tf(c, norm if norm != "1m" else "5m", limit=300)
@@ -1562,7 +1877,7 @@ class MarketDataEngine:
                             "name": item["name"],
                             "last": item["last"],
                             "pct": item["pct"],
-                            "source": "ifind_live",
+                            "source": item.get("source", "ifind_live"),
                         })
                 except Exception:
                     pass
@@ -2008,7 +2323,8 @@ class MarketDataEngine:
                 "frame_idx": self.current_frame_idx,
                 "total_frames": self.total_frames,
                 "selected_code": sel_code,
-                "quota": self.quota_info.get("QuotesDataStat", {}),
+                "data_source": self.data_source,
+                "quota": self.quota_info.get("QuotesDataStat") or self.quota_info,
                 "last_error": self.last_error,
                 "llm": self.llm.status(),
                 "watchlist_groups": self.get_watchlist_groups(),

@@ -5,10 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>iFinD Supercharts · 量化超级终端</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/scratch_canvas.css" />
+  <link rel="stylesheet" href="/static/replay_modal.css" />
+  <link rel="stylesheet" href="/static/indicators_panel.css" />
+  <link rel="stylesheet" href="/static/index_overlay.css" />
+  <link rel="stylesheet" href="/static/newtab_bento.css" />
   <script src="/static/indicators.js" defer></script>
   <script src="/static/charts_ui.js" defer></script>
   <script src="/static/superchart.js" defer></script>
   <script src="/static/views_hub.js" defer></script>
+  <script src="/static/scratch_canvas.js" defer></script>
+  <script src="/static/replay_modal.js" defer></script>
+  <script src="/static/indicators_panel.js" defer></script>
+  <script src="/static/index_overlay.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body class="tv-dark">
@@ -152,12 +161,28 @@
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="7" width="14" height="6" rx="1" transform="rotate(-30 10 10)"/><path d="M7 9l1 1.7M10 7.3l1 1.7M13 5.6l1.7 1.7"/></svg>
           </button>
 
-          <button class="draw-btn" data-tool="replay_cut" title="K线剪断回放：点击图上任意K线从该日开始逐根回放">
+          <button class="draw-btn" data-tool="replay_cut" title="K线回放与剪断：弹出回放控制窗，悬停预览右半透明，自动同步同周期多视图">
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 3v14" stroke-dasharray="2.5 2"/><path d="M4 7l4 3-4 3V7z"/><path d="M13 10h4"/></svg>
           </button>
 
           <button id="btn-clear-drawings" class="draw-btn" title="清除当前标的画线标注">
             <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h12M8 6V4h4v2m-6 0l.8 10h6.4L14 6"/></svg>
+          </button>
+
+          <span class="rail-sep"></span>
+
+          <button id="btn-index-overlay" class="draw-btn" title="大盘指数与个股叠加对比（左数额 / 右百分比 · 0%居中）">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M2.5 14.5l4-4.5 3.5 2.5 4-5.5 3.5 1.8"/>
+              <path d="M2.5 10.5l4 2 3.5-4.5 4 3 3.5-5" stroke-dasharray="2.5 1.8" opacity="0.82"/>
+            </svg>
+          </button>
+
+          <button id="sc-shortlist-btn" class="draw-btn active" title="显示/隐藏 A 股可拖动 K 线信息悬浮窗 (Shortlist)">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="3.5" y="3" width="13" height="14" rx="2"/>
+              <path d="M6.5 6.8h7M6.5 10h7M6.5 13.2h4.5"/>
+            </svg>
           </button>
         </div>
 
@@ -165,7 +190,7 @@
 
         <span class="rail-sep"></span>
 
-        <button id="btn-toggle-bottom-dock" class="draw-btn dock-toggle-btn active" data-dock-toggle="bottom" title="收起/展开底部回放栏" aria-label="收起/展开底部回放栏">
+        <button id="btn-toggle-bottom-dock" class="draw-btn dock-toggle-btn hidden" data-dock-toggle="bottom" title="收起/展开底部栏" aria-label="收起/展开底部栏">
           <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5">
             <rect x="2" y="2.5" width="14" height="13" rx="2"/>
             <path d="M2 11h14"/>
@@ -187,142 +212,78 @@
       <main id="stage-left" class="stage-left">
       <!-- A. SUPERCHARTS VIEW -->
       <section id="view-superchart" class="stage-view active">
-        <!-- Superchart Top Toolbar (Exact replica of 043006.png) -->
+        <!-- Superchart Top Toolbar (Slim Priority 2-Zone Architecture) -->
         <div class="sc-toolbar">
-          <button id="sc-symbol-btn" class="sc-sym-pill" title="切换股票代码 (快捷键 /)">
-            <span id="sc-sym-badge" class="sym-avatar">同</span>
-            <span id="sc-sym-code" class="sc-sym-code num">300033.SZ</span>
-            <span id="sc-sym-name" class="sc-sym-name">同花顺</span>
-          </button>
+          <div class="sc-tb-left">
+            <button id="sc-symbol-btn" class="sc-sym-pill" title="切换股票代码 (快捷键 /)">
+              <span id="sc-sym-badge" class="sym-avatar">同</span>
+              <span id="sc-sym-code" class="sc-sym-code num">300033.SZ</span>
+              <span id="sc-sym-name" class="sc-sym-name">同花顺</span>
+            </button>
 
-          <button id="sc-compare-btn" class="sc-tool-btn icon-only" title="叠加对比标的 (如沪深300)">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v7M6.5 10h7"/></svg>
-          </button>
+            <span class="sc-divider"></span>
 
-          <span class="sc-divider"></span>
+            <div id="sc-tf-group" class="sc-tf-group">
+              <button class="sc-tf-btn" data-tf="1m" title="分时 / 1分">分时</button>
+              <button class="sc-tf-btn" data-tf="5m">5分</button>
+              <button class="sc-tf-btn" data-tf="15m">15分</button>
+              <button class="sc-tf-btn" data-tf="30m">30分</button>
+              <button class="sc-tf-btn" data-tf="60m">1时</button>
+              <button class="sc-tf-btn active" data-tf="D">日</button>
+              <button class="sc-tf-btn" data-tf="W">周</button>
+              <button class="sc-tf-btn" data-tf="M">月</button>
+              <button class="sc-tf-btn" data-tf="Y" title="年K线">年</button>
+            </div>
 
-          <div id="sc-tf-group" class="sc-tf-group">
-            <button class="sc-tf-btn" data-tf="1m" title="分时 / 1分">分时</button>
-            <button class="sc-tf-btn" data-tf="5m">5分</button>
-            <button class="sc-tf-btn" data-tf="15m">15分</button>
-            <button class="sc-tf-btn" data-tf="30m">30分</button>
-            <button class="sc-tf-btn" data-tf="60m">1时</button>
-            <button class="sc-tf-btn active" data-tf="D">日</button>
-            <button class="sc-tf-btn" data-tf="W">周</button>
-            <button class="sc-tf-btn" data-tf="M">月</button>
+            <span class="sc-divider"></span>
+
+            <!-- Indicators Menu (Enriched panel mounted by window.QTIndicatorsPanel) -->
+            <div class="popover-anchor">
+              <button id="sc-ind-btn" class="sc-tool-btn" title="技术指标与副图">
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 14l4-5 3.5 3 6.5-8"/><path d="M3 17h14"/></svg>
+                <span>指标</span>
+                <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+              </button>
+              <div id="sc-ind-pop" class="tv-popover hidden" style="left:0;top:36px;"></div>
+            </div>
           </div>
 
-          <span class="sc-divider"></span>
+          <div class="sc-tb-pinned">
+            <div class="popover-anchor sc-tb-more-wrap hidden">
+              <button id="sc-tb-more-btn" class="sc-tool-btn icon-only" title="更多周期">⋯</button>
+              <div id="sc-tb-more-pop" class="tv-popover hidden" style="right:0;top:36px;width:140px;"></div>
+            </div>
 
-          <!-- K-Line Skin & Candle Type Switcher (k线换皮肤) -->
-          <div class="popover-anchor">
-            <button id="sc-skin-btn" class="sc-tool-btn" title="K线样式与换皮肤">
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M6 3v14M4 6.5h4v7H4zM14 4v12M12 7.5h4v5h-4z"/>
-              </svg>
-              <span id="sc-skin-lbl">换肤</span>
-              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+            <!-- Alerts Red Pill -->
+            <button id="sc-alert-btn" class="sc-tool-btn sc-alert-pill" title="新建价格/均线/指标条件警报 (Alt+A)">
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10.5" r="6.5"/><path d="M10 7v3.8l2.5 1.5M5 3.5L2.8 5.5M15 3.5l2.2 2"/></svg>
+              <span>警报</span>
             </button>
-            <div id="sc-skin-pop" class="tv-popover hidden" style="left:0;top:36px;width:270px;">
-              <div class="pop-section-lbl">K 线形态</div>
-              <div id="chart-type-list" class="pop-grid-2">
-                <button class="pop-chip active" data-ctype="candles">实心蜡烛</button>
-                <button class="pop-chip" data-ctype="hollow">空心蜡烛</button>
-                <button class="pop-chip" data-ctype="bars">美国线 OHLC</button>
-                <button class="pop-chip" data-ctype="heikin">平均K线 HA</button>
-                <button class="pop-chip" data-ctype="area">渐变面积图</button>
-                <button class="pop-chip" data-ctype="line">收盘折线图</button>
+
+            <!-- Built-in & Custom Layouts Switcher -->
+            <div class="popover-anchor">
+              <button id="sc-layout-btn" class="sc-tool-btn sc-layout-flat" title="切换内置看盘与投研布局">
+                <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="14" height="13" rx="2"/><path d="M9 2.5v13M2 9h14"/></svg>
+                <span id="sc-layout-lbl">单图标准</span>
+                <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+              </button>
+              <div id="sc-layout-pop" class="tv-popover hidden" style="right:0;top:36px;width:350px;">
+                <div class="pop-section-lbl" style="display:flex;align-items:center;justify-content:space-between;">
+                  <span>我的自定义与回放视图</span>
+                  <button id="btn-pop-open-ve" class="tv-btn primary xs" style="height:21px;padding:0 8px;">🧩 视图编辑</button>
+                </div>
+                <div id="custom-view-pop-list" class="layout-preset-list"></div>
+                <div class="pop-sep"></div>
+                <div class="pop-section-lbl">内置专业投研布局 (一键切换)</div>
+                <div id="layout-preset-list" class="layout-preset-list"></div>
               </div>
-              <div class="pop-sep"></div>
-              <div class="pop-section-lbl">K 线主题皮肤 (一键换肤)</div>
-              <div id="chart-skin-list" class="skin-list"></div>
             </div>
-          </div>
 
-          <!-- Indicators Menu -->
-          <div class="popover-anchor">
-            <button id="sc-ind-btn" class="sc-tool-btn" title="技术指标与副图">
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 14l4-5 3.5 3 6.5-8"/><path d="M3 17h14"/></svg>
-              <span>指标</span>
-              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
+            <!-- Fullscreen — ALWAYS pinned far-right, NEVER clipped -->
+            <button id="sc-fs-btn" class="sc-tool-btn icon-only" title="全屏模式">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg>
             </button>
-            <div id="sc-ind-pop" class="tv-popover hidden" style="left:0;top:36px;width:260px;">
-              <div class="pop-section-lbl">主图叠加指标</div>
-              <label class="pop-check"><input type="checkbox" data-ind="ma5" checked /><span>MA5 攻击线 (金色)</span></label>
-              <label class="pop-check"><input type="checkbox" data-ind="ma10" checked /><span>MA10 操盘线</span></label>
-              <label class="pop-check"><input type="checkbox" data-ind="ma20" checked /><span>MA20 生命线</span></label>
-              <label class="pop-check"><input type="checkbox" data-ind="ma60" /><span>MA60 决策线</span></label>
-              <label class="pop-check"><input type="checkbox" data-ind="boll" checked /><span>BOLL 布林带 (20, 2)</span></label>
-              <div class="pop-sep"></div>
-              <div class="pop-section-lbl">副图指标面板</div>
-              <label class="pop-check"><input type="checkbox" data-ind="vol" checked /><span>成交量 VOL + MA5</span></label>
-              <label class="pop-check"><input type="checkbox" data-ind="macd" /><span>MACD (12, 26, 9)</span></label>
-              <label class="pop-check"><input type="checkbox" data-ind="rsi" /><span>RSI 强弱指标 (14)</span></label>
-              <div class="pop-sep"></div>
-              <button id="btn-open-tv-tech" class="pop-item"><span>🧭 打开 26 项技术指标仪表盘 →</span></button>
-            </div>
           </div>
-
-          <button id="sc-fin-btn" class="sc-tool-btn" title="打开当前个股完整财务指标 (概览/报表/统计/股息/收益/细分)">
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 16V9m4 7V5m4 11v-6m4 6V7"/></svg>
-            <span>财务</span>
-          </button>
-
-          <span class="sc-divider"></span>
-
-          <!-- Alerts & Bar Replay (警报与回放) -->
-          <button id="sc-alert-btn" class="sc-tool-btn" title="新建价格/均线/指标条件警报 (Alt+A)">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10.5" r="6.5"/><path d="M10 7v3.8l2.5 1.5M5 3.5L2.8 5.5M15 3.5l2.2 2"/></svg>
-            <span>警报</span>
-          </button>
-
-          <button id="sc-replay-btn" class="sc-tool-btn" title="进入/控制 K线剪断回放与逐笔快照回放">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 5L4.5 10 10 15V5zM16 5l-5.5 5 5.5 5V5z"/></svg>
-            <span>回放</span>
-          </button>
-
-          <button id="sc-shortlist-btn" class="sc-tool-btn active" title="显示/隐藏 A 股可拖动 K 线信息悬浮窗 (Shortlist)">
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="3" width="13" height="14" rx="2"/><path d="M6.5 6.8h7M6.5 10h7M6.5 13.2h4.5"/></svg>
-            <span>悬浮窗</span>
-          </button>
-
-          <div class="sc-spacer"></div>
-
-          <!-- Quick AI Segment Shortcut Button -->
-          <button id="sc-ask-ai-btn" class="sc-tool-btn sc-ai-flat" title="激活框选K线问AI (或直接按住 Shift 在图表拖动框选任意K线段落)">
-            <span>✨ 问AI</span>
-          </button>
-
-          <span class="sc-divider"></span>
-
-          <!-- Built-in GPT Recommended Layouts Switcher (布局切换放这里) -->
-          <div class="popover-anchor">
-            <button id="sc-layout-btn" class="sc-tool-btn sc-layout-flat" title="切换内置看盘与投研布局">
-              <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="14" height="13" rx="2"/><path d="M9 2.5v13M2 9h14"/></svg>
-              <span id="sc-layout-lbl">单图标准</span>
-              <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5l3 3 3-3"/></svg>
-            </button>
-            <div id="sc-layout-pop" class="tv-popover hidden" style="right:0;top:36px;width:350px;">
-              <div class="pop-section-lbl" style="display:flex;align-items:center;justify-content:space-between;">
-                <span>我的自定义与回放视图</span>
-                <button id="btn-pop-open-ve" class="tv-btn primary xs" style="height:21px;padding:0 8px;">🧩 视图编辑</button>
-              </div>
-              <div id="custom-view-pop-list" class="layout-preset-list"></div>
-              <div class="pop-sep"></div>
-              <div class="pop-section-lbl">内置专业投研布局 (一键切换)</div>
-              <div id="layout-preset-list" class="layout-preset-list"></div>
-            </div>
-          </div>
-
-          <button id="sc-kbd-hint" class="sc-tool-btn icon-only" title="查看东方财富键盘流快捷键 (按键 ?)">
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="5" width="15" height="10" rx="2"/><path d="M5.5 8.5h1M8.5 8.5h1M11.5 8.5h1M14.5 8.5h.5M6 12h8"/></svg>
-          </button>
-          <button id="sc-shot-btn" class="sc-tool-btn icon-only" title="保存当前K线图表快照图片">
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6.5h2.5L7 4.5h6l1.5 2H17a1 1 0 011 1v8a1 1 0 01-1 1H3a1 1 0 01-1-1v-8a1 1 0 011-1z"/><circle cx="10" cy="11" r="2.8"/></svg>
-          </button>
-          <button id="sc-fs-btn" class="sc-tool-btn icon-only" title="全屏模式">
-            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg>
-          </button>
         </div>
 
         <!-- Superchart Middle: Dynamic Multi-Layout Canvas Container (画图工具栏已统一融合到最左侧固定轨) -->
@@ -413,6 +374,9 @@
       <button class="rail-icon" data-pane="full_details" title="个股全维投研详情 (财务/季节性/评级/期权)">
         <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="3" width="13" height="14" rx="1.8"/><path d="M6.5 7h7M6.5 10.5h7M6.5 14h4.5"/></svg>
       </button>
+      <button class="rail-icon" data-pane="financials" title="财务数据（核心财报/估值/盈利与股息）">
+        <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 16V9.5m4 6.5V5m4 11v-6m4 6V7.5"/><path d="M2.5 16.5h15"/></svg>
+      </button>
       <button class="rail-icon" data-pane="ai" title="AI 投研与 K 线段落对话">
         <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3l1.8 4.2L16 9l-4.2 1.8L10 15l-1.8-4.2L4 9l4.2-1.8L10 3z"/></svg>
       </button>
@@ -445,14 +409,18 @@
       <button class="rail-icon" data-hub="news" title="打开官方公告与新闻流">
         <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 15a1 1 0 100 2 1 1 0 000-2zm0-5a6 6 0 016 6m-6-10a10 10 0 0110 10"/></svg>
       </button>
+      <span class="rail-sep"></span>
+      <button id="sc-kbd-hint" class="rail-icon" title="键盘流快捷键指南 (按键 ?)">
+        <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="5" width="15" height="10" rx="2"/><path d="M5.5 8.5h1M8.5 8.5h1M11.5 8.5h1M14.5 8.5h.5M6 12h8"/></svg>
+      </button>
     </nav>
     </div>
 
     <!-- BOTTOM HORIZONTAL RESIZER (1px hairline) -->
-    <div id="bottom-h-resizer" class="h-resizer dock-resizer-h" data-resizer-for="bottom" title="拖动调整底部栏高度"></div>
+    <div id="bottom-h-resizer" class="h-resizer dock-resizer-h hidden" data-resizer-for="bottom" title="拖动调整底部栏高度"></div>
 
-    <!-- BOTTOM POSITIONAL DOCK (通过左侧画笔栏最底部同一按钮原位展开/收起) -->
-    <section id="dock-bottom" class="edge-dock dock-bottom" data-dock-pos="bottom" aria-label="底部侧边栏">
+    <!-- BOTTOM POSITIONAL DOCK (通过左侧画笔栏最底部同一按钮原位展开/收起；默认无持久化底栏) -->
+    <section id="dock-bottom" class="edge-dock dock-bottom empty-dock" data-dock-pos="bottom" aria-label="底部侧边栏">
       <div id="dock-bottom-tabs" class="dock-slot-tabs dock-tabs-horiz hidden"></div>
       <div id="dock-bottom-body" class="dock-slot-body"></div>
     </section>
@@ -534,6 +502,9 @@
 
       <!-- Panel 1B: Classic Full Stock Details (完整多维详情: 财务/季节性/仪表盘/债券/期权) -->
       <div id="insp-full_details" class="insp-pane"></div>
+
+      <!-- Panel 1C: Right Sidebar Financials Pane (财务数据：核心财报/估值/盈利与股息) -->
+      <div id="insp-financials" class="insp-pane"></div>
 
       <!-- Panel 2: AI Assistant & K-Line Segment Chat -->
       <div id="insp-ai" class="insp-pane">

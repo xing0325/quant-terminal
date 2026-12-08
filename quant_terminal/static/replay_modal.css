@@ -1,0 +1,598 @@
+/* ==========================================================================
+   QTReplayModal · Floating Draggable Replay Popup & Multi-View Sync HUD
+   TradingView Obsidian Dark Theme + Full body.tv-light Light Theme Support
+   ========================================================================== */
+
+#replay-popup-modal.qt-rp-modal {
+  position: fixed;
+  z-index: 220;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  min-width: 340px;
+  border-radius: 12px;
+  background: rgba(13, 16, 23, 0.92);
+  border: 1px solid rgba(52, 64, 88, 0.78);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.58),
+    0 2px 10px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  color: var(--text-main, #d8dce6);
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", system-ui, sans-serif);
+  font-size: 12px;
+  user-select: none;
+  overflow: hidden;
+  animation: qtRpEnter 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+#replay-popup-modal.qt-rp-modal.hidden {
+  display: none !important;
+}
+
+#replay-popup-modal.qt-rp-modal.is-dragged {
+  bottom: auto;
+  transform: none;
+}
+
+#replay-popup-modal.qt-rp-modal.is-dragging {
+  animation: none;
+  box-shadow:
+    0 18px 44px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(41, 98, 255, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+@keyframes qtRpEnter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Header Row: Drag Handle + Status Pill + Auto-Detected Multi-View Sync Badge + Close */
+.qt-rp-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(45, 53, 72, 0.65);
+  cursor: grab;
+  touch-action: none;
+  flex-wrap: wrap;
+}
+
+#replay-popup-modal.is-dragging .qt-rp-header {
+  cursor: grabbing;
+}
+
+.qt-rp-drag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #8b95ab;
+  padding: 2px 6px 2px 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  flex-shrink: 0;
+}
+
+.qt-rp-drag-dots {
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -1px;
+  opacity: 0.78;
+}
+
+.qt-rp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(41, 98, 255, 0.16);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.qt-rp-status.state-arming {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.44);
+  color: #fcd34d;
+}
+
+.qt-rp-status.state-server {
+  background: rgba(14, 165, 233, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+/* Auto-detected Multi-View Sync Summary (Only shown when allCharts.length > 1) */
+.qt-rp-sync-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.qt-rp-sync-wrap.hidden {
+  display: none !important;
+}
+
+.qt-rp-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.34);
+  color: #c7d2fe;
+  white-space: nowrap;
+}
+
+.qt-rp-sync-badge.is-solo {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+.qt-rp-sync-skip {
+  font-size: 11px;
+  color: #7f899e;
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qt-rp-sync-skip.hidden {
+  display: none !important;
+}
+
+.qt-rp-spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.qt-rp-close {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b95ab;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.qt-rp-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+/* Controls Row */
+.qt-rp-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  flex-wrap: wrap;
+}
+
+.qt-rp-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.qt-rp-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(56, 68, 92, 0.65);
+  flex-shrink: 0;
+}
+
+.qt-rp-btn {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(58, 70, 96, 0.8);
+  background: rgba(26, 32, 46, 0.92);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+
+.qt-rp-btn:hover {
+  background: #252e42;
+  border-color: #465577;
+  color: #ffffff;
+}
+
+.qt-rp-btn:active {
+  transform: translateY(0.5px);
+}
+
+.qt-rp-btn.primary {
+  background: var(--accent, #2962ff);
+  border-color: var(--accent, #2962ff);
+  color: #ffffff;
+  font-weight: 600;
+  min-width: 72px;
+}
+
+.qt-rp-btn.primary:hover {
+  background: var(--accent-hover, #1e53e5);
+  border-color: var(--accent-hover, #1e53e5);
+}
+
+.qt-rp-btn.armed {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.72);
+  color: #fde68a;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.15);
+}
+
+.qt-rp-btn.danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.qt-rp-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fee2e2;
+}
+
+.qt-rp-btn.hidden {
+  display: none !important;
+}
+
+/* Speed Pills */
+.qt-rp-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(45, 53, 72, 0.7);
+  flex-shrink: 0;
+}
+
+.qt-rp-spd {
+  height: 22px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #8b95ab;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.qt-rp-spd:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f1f5f9;
+}
+
+.qt-rp-spd.active {
+  background: var(--accent, #2962ff);
+  color: #ffffff;
+}
+
+/* Intraday Quick-Seek Pills (Shown only in Server Intraday Tick Replay) */
+.qt-rp-seek-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(45, 53, 72, 0.65);
+  flex-shrink: 0;
+}
+
+.qt-rp-seek-group.hidden {
+  display: none !important;
+}
+
+.qt-rp-seek {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #8b95ab;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.qt-rp-seek:hover {
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+}
+
+/* Interactive Progress Scrubber */
+.qt-rp-scrubber {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 158px;
+  flex: 1 1 168px;
+  max-width: 260px;
+}
+
+.qt-rp-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.qt-rp-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(56, 68, 92, 0.72);
+}
+
+.qt-rp-track:focus-visible::before {
+  box-shadow: 0 0 0 2px rgba(41, 98, 255, 0.55);
+}
+
+.qt-rp-fill {
+  position: relative;
+  height: 5px;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2962ff, #60a5fa);
+  pointer-events: none;
+}
+
+.qt-rp-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #2962ff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: transform 0.1s ease;
+}
+
+.qt-rp-track:hover .qt-rp-thumb,
+.qt-rp-track.scrubbing .qt-rp-thumb {
+  transform: translate(-50%, -50%) scale(1.22);
+}
+
+.qt-rp-counter {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #9aa4b8;
+  min-width: 48px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Daytime / Light Mode Adaptation (body.tv-light)
+   ========================================================================== */
+body.tv-light #replay-popup-modal.qt-rp-modal {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(148, 163, 184, 0.52);
+  box-shadow:
+    0 14px 32px rgba(15, 23, 42, 0.14),
+    0 2px 8px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  color: #1e293b;
+}
+
+body.tv-light #replay-popup-modal.qt-rp-modal.is-dragging {
+  box-shadow:
+    0 18px 40px rgba(15, 23, 42, 0.2),
+    0 0 0 1px rgba(37, 99, 235, 0.45);
+}
+
+body.tv-light .qt-rp-header {
+  background: rgba(241, 245, 249, 0.72);
+  border-bottom-color: rgba(203, 213, 225, 0.85);
+}
+
+body.tv-light .qt-rp-drag {
+  background: rgba(15, 23, 42, 0.055);
+  color: #475569;
+}
+
+body.tv-light .qt-rp-status {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: rgba(37, 99, 235, 0.28);
+  color: #1d4ed8;
+}
+
+body.tv-light .qt-rp-status.state-arming {
+  background: rgba(217, 119, 6, 0.11);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #b45309;
+}
+
+body.tv-light .qt-rp-status.state-server {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.28);
+  color: #0369a1;
+}
+
+body.tv-light .qt-rp-sync-badge {
+  background: rgba(79, 70, 229, 0.09);
+  border-color: rgba(99, 102, 241, 0.28);
+  color: #4338ca;
+}
+
+body.tv-light .qt-rp-sync-badge.is-solo {
+  background: rgba(100, 116, 139, 0.1);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #475569;
+}
+
+body.tv-light .qt-rp-sync-skip {
+  color: #64748b;
+}
+
+body.tv-light .qt-rp-close {
+  color: #64748b;
+}
+
+body.tv-light .qt-rp-close:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+body.tv-light .qt-rp-divider {
+  background: rgba(203, 213, 225, 0.9);
+}
+
+body.tv-light .qt-rp-btn {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+body.tv-light .qt-rp-btn:hover {
+  background: #eef2f7;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+body.tv-light .qt-rp-btn.primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+body.tv-light .qt-rp-btn.primary:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+body.tv-light .qt-rp-btn.armed {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: #d97706;
+  color: #92400e;
+}
+
+body.tv-light .qt-rp-btn.danger {
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.28);
+  color: #dc2626;
+}
+
+body.tv-light .qt-rp-btn.danger:hover {
+  background: rgba(220, 38, 38, 0.15);
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #b91c1c;
+}
+
+body.tv-light .qt-rp-speed-group,
+body.tv-light .qt-rp-seek-group {
+  background: #f1f5f9;
+  border-color: #dbe3ee;
+}
+
+body.tv-light .qt-rp-spd,
+body.tv-light .qt-rp-seek {
+  color: #475569;
+}
+
+body.tv-light .qt-rp-spd:hover,
+body.tv-light .qt-rp-seek:hover {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
+}
+
+body.tv-light .qt-rp-spd.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+body.tv-light .qt-rp-track::before {
+  background: #cbd5e1;
+}
+
+body.tv-light .qt-rp-thumb {
+  background: #ffffff;
+  border-color: #2563eb;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+}
+
+body.tv-light .qt-rp-counter {
+  color: #475569;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #replay-popup-modal.qt-rp-modal {
+    animation: none;
+  }
+  .qt-rp-btn,
+  .qt-rp-spd,
+  .qt-rp-seek,
+  .qt-rp-close,
+  .qt-rp-thumb {
+    transition: none;
+  }
+}
