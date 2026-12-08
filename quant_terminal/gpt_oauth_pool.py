@@ -970,8 +970,9 @@ h2{{margin:0 0 8px;font-size:18px;color:#fff;}} p{{margin:0;font-size:13.5px;col
         instructions: str,
         prompt: str,
         model_override: str | None = None,
+        image_data_url: str | None = None,
     ) -> dict[str, Any]:
-        """Dispatch inference across the shared OAuth account pool with auto-refresh and 429/401 failover."""
+        """Dispatch text or multimodal vision inference across the shared OAuth account pool with failover."""
         candidates = self._ordered_candidate_ids()
         if not candidates:
             raise RuntimeError("号池中暂无可用或未冷却的 ChatGPT OAuth 账号")
@@ -981,12 +982,15 @@ h2{{margin:0 0 8px;font-size:18px;color:#fff;}} p{{margin:0;font-size:13.5px;col
 
         for attempt_idx, acct_id in enumerate(candidates):
             try:
-                text = self._invoke_single_account(
-                    acct_id=acct_id,
-                    model=target_model,
-                    instructions=instructions,
-                    prompt=prompt,
-                )
+                invoke_kwargs: dict[str, Any] = {
+                    "acct_id": acct_id,
+                    "model": target_model,
+                    "instructions": instructions,
+                    "prompt": prompt,
+                }
+                if image_data_url:
+                    invoke_kwargs["image_data_url"] = image_data_url
+                text = self._invoke_single_account(**invoke_kwargs)
                 with self._lock:
                     acct = self._accounts.get(acct_id, {})
                     st = acct.setdefault("stats", {})
@@ -1022,15 +1026,19 @@ h2{{margin:0 0 8px;font-size:18px;color:#fff;}} p{{margin:0;font-size:13.5px;col
         instructions: str,
         prompt: str,
         retried_401: bool = False,
+        image_data_url: str | None = None,
     ) -> str:
         acct = self._ensure_fresh_token(acct_id, force=False)
+        user_content: list[dict[str, Any]] = [{"type": "input_text", "text": prompt}]
+        if image_data_url:
+            user_content.append({"type": "input_image", "image_url": image_data_url})
         payload = {
             "model": model,
             "instructions": instructions,
             "input": [
                 {
                     "role": "user",
-                    "content": [{"type": "input_text", "text": prompt}],
+                    "content": user_content,
                 }
             ],
             "store": False,
@@ -1067,6 +1075,7 @@ h2{{margin:0 0 8px;font-size:18px;color:#fff;}} p{{margin:0;font-size:13.5px;col
                     instructions=instructions,
                     prompt=prompt,
                     retried_401=True,
+                    image_data_url=image_data_url,
                 )
             now = time.time()
             with self._lock:

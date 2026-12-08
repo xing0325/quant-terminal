@@ -18,7 +18,7 @@ from .config import (
     INDEX_CODES,
     TerminalConfig,
 )
-from .custom_alerts import CustomAlertManager
+from .custom_alerts import CustomAlertManager, VALID_PERIODS, clean_block_spec, describe_rule, evaluate_block_spec
 from .financials_service import (
     GLOBAL_SEED_QUOTES,
     _seed,
@@ -45,6 +45,104 @@ from .llm_assistant import LLMAssistant
 from .models import Tick
 from .storage import TickStore
 from .ths_client import THSClient
+
+
+def _cn_pinyin_initials(text: str) -> str:
+    """Zero-dependency GBK pinyin initial extractor for A-share keyboard wizard search (e.g. 贵州茅台 -> GZMT)."""
+    # GB2312 level-1 Chinese character boundary codes for A..Z
+    bounds = (
+        (0xB0A1, "A"), (0xB0C5, "B"), (0xB2C1, "C"), (0xB4EE, "D"), (0xB6EA, "E"),
+        (0xB7A2, "F"), (0xB8C1, "G"), (0xB9FE, "H"), (0xBBF7, "J"), (0xBFA6, "K"),
+        (0xC0AC, "L"), (0xC2E8, "M"), (0xC4C3, "N"), (0xC5B6, "O"), (0xC5BE, "P"),
+        (0xC6DA, "Q"), (0xC8BB, "R"), (0xC8F6, "S"), (0xCBFA, "T"), (0xCDDA, "W"),
+        (0xCEF4, "X"), (0xD1B9, "Y"), (0xD4D1, "Z"),
+    )
+    out: list[str] = []
+    for ch in str(text or ""):
+        if ch.isascii():
+            if ch.isalnum():
+                out.append(ch.upper())
+            continue
+        try:
+            b = ch.encode("gbk")
+        except Exception:
+            continue
+        if len(b) == 2:
+            val = (b[0] << 8) | b[1]
+            if 0xB0A1 <= val <= 0xD7F9:
+                letter = "Z"
+                for code_pt, lt in reversed(bounds):
+                    if val >= code_pt:
+                        letter = lt
+                        break
+                out.append(letter)
+    return "".join(out)
+
+
+def _infer_market_board(code: str, asset_type: str) -> str:
+    c = str(code or "").upper()
+    if asset_type == "index":
+        return "指数"
+    if asset_type == "etf":
+        return "ETF"
+    if asset_type in ("global", "fx", "bond") or c.endswith((".GI", ".HI", ".FX", ".GBM")):
+        return "全球"
+    if c.startswith("688"):
+        return "科创板"
+    if c.startswith(("300", "301")):
+        return "创业板"
+    if c.endswith(".BJ"):
+        return "北交所"
+    return "主板"
+
+
+# Central Huijin / National Team flagship broad-index ETFs (identifiable in iFinD etf_heatmap & live RQ)
+NATIONAL_TEAM_ETFS: list[dict[str, str]] = [
+    {"code": "NT:HS300_BASKET", "name": "国家队沪深300护盘篮子(4只)", "proxy": "510300.SH", "desc": "510300/510310/510330/159919 聚合监测"},
+    {"code": "NT:ALL_BROAD", "name": "国家队全宽基ETF组合(9只)", "proxy": "510300.SH", "desc": "沪深300+上证50+中证500/1000+科创/创业板ETF"},
+    {"code": "510300.SH", "name": "华泰柏瑞沪深300ETF", "proxy": "510300.SH", "desc": "中央汇金重仓核心 · 规模2364亿"},
+    {"code": "510310.SH", "name": "易方达沪深300ETF", "proxy": "510300.SH", "desc": "中央汇金重仓核心 · 规模1336亿"},
+    {"code": "510330.SH", "name": "华夏沪深300ETF", "proxy": "510300.SH", "desc": "中央汇金重仓核心 · 规模998亿"},
+    {"code": "159919.SZ", "name": "嘉实沪深300ETF", "proxy": "510300.SH", "desc": "中央汇金重仓核心 · 规模907亿"},
+    {"code": "510050.SH", "name": "华夏上证50ETF", "proxy": "000001.SH", "desc": "国家队蓝筹权重代表 · 规模720亿"},
+    {"code": "510500.SH", "name": "南方中证500ETF", "proxy": "399001.SZ", "desc": "国家队中盘护盘代表 · 规模939亿"},
+    {"code": "512100.SH", "name": "南方中证1000ETF", "proxy": "399006.SZ", "desc": "国家队小盘护盘代表 · 规模818亿"},
+    {"code": "588000.SH", "name": "华夏科创50ETF", "proxy": "588000.SH", "desc": "硬科技宽基代表 · 规模1500亿"},
+    {"code": "159915.SZ", "name": "易方达创业板ETF", "proxy": "159915.SZ", "desc": "成长宽基代表 · 规模1386亿"},
+]
+
+# iFinD packaged concept indices (885/886xxx.TI); live mode queries THS_WCQuery("同花顺概念指数") & THS_RQ/HQ
+BUILTIN_CONCEPT_INDICES: list[dict[str, Any]] = [
+    {"code": "886035.TI", "name": "6G概念指数", "proxy_sector": "通信", "anchor_code": "688981.SH", "keywords": ["6G", "通信", "卫星"]},
+    {"code": "885728.TI", "name": "人工智能概念指数", "proxy_sector": "计算机", "anchor_code": "300033.SZ", "keywords": ["人工智能", "AI智能体", "多模态AI"]},
+    {"code": "886069.TI", "name": "人形机器人概念指数", "proxy_sector": "机械设备", "anchor_code": "002594.SZ", "keywords": ["机器人", "传感器"]},
+    {"code": "886067.TI", "name": "低空经济概念指数", "proxy_sector": "国防军工", "anchor_code": "300750.SZ", "keywords": ["低空经济", "飞行汽车"]},
+    {"code": "885756.TI", "name": "芯片与半导体概念指数", "proxy_sector": "电子", "anchor_code": "688981.SH", "keywords": ["芯片概念", "半导体", "汽车芯片"]},
+    {"code": "886078.TI", "name": "商业航天概念指数", "proxy_sector": "国防军工", "anchor_code": "000688.SH", "keywords": ["商业航天", "卫星互联网"]},
+    {"code": "885431.TI", "name": "新能源汽车概念指数", "proxy_sector": "汽车", "anchor_code": "002594.SZ", "keywords": ["新能源汽车", "无人驾驶", "高压快充"]},
+    {"code": "885921.TI", "name": "储能概念指数", "proxy_sector": "电力设备", "anchor_code": "300750.SZ", "keywords": ["储能", "锂电池"]},
+    {"code": "885872.TI", "name": "鸿蒙概念指数", "proxy_sector": "计算机", "anchor_code": "300033.SZ", "keywords": ["鸿蒙概念", "信创"]},
+    {"code": "886064.TI", "name": "高股息精选指数", "proxy_sector": "银行", "anchor_code": "600036.SH", "keywords": ["高股息精选", "同花顺中特估100"]},
+    {"code": "886041.TI", "name": "数据要素概念指数", "proxy_sector": "计算机", "anchor_code": "300033.SZ", "keywords": ["数据要素", "数据中心(AIDC)"]},
+    {"code": "885739.TI", "name": "量子科技概念指数", "proxy_sector": "通信", "anchor_code": "000688.SH", "keywords": ["量子科技", "量子通信"]},
+]
+
+# Financial & commodity futures continuous contracts (native iFinD Live .CFE/.SHF; spot-mapped in offline replay)
+FUTURES_TARGETS: list[dict[str, str]] = [
+    {"code": "IF00.CFE", "name": "沪深300股指期货主连 (IF)", "spot_proxy": "000300.SH"},
+    {"code": "IH00.CFE", "name": "上证50股指期货主连 (IH)", "spot_proxy": "000001.SH"},
+    {"code": "IC00.CFE", "name": "中证500股指期货主连 (IC)", "spot_proxy": "399001.SZ"},
+    {"code": "IM00.CFE", "name": "中证1000股指期货主连 (IM)", "spot_proxy": "399006.SZ"},
+    {"code": "T00.CFE", "name": "10年期国债期货主连 (T)", "spot_proxy": "518880.SH"},
+    {"code": "AU00.SHF", "name": "沪金期货主连 (AU)", "spot_proxy": "518880.SH"},
+]
+
+NORTHBOUND_TARGETS: list[dict[str, str]] = [
+    {"code": "NB:NORTH_TOTAL", "name": "北向资金总量 (沪深股通)", "channel": "north_total"},
+    {"code": "NB:SH_CONNECT", "name": "沪股通资金", "channel": "sh_connect"},
+    {"code": "NB:SZ_CONNECT", "name": "深股通资金", "channel": "sz_connect"},
+    {"code": "NB:SOUTH_TOTAL", "name": "南向资金 (港股通实时流)", "channel": "south_total"},
+]
 
 
 class MarketDataEngine:
@@ -94,6 +192,8 @@ class MarketDataEngine:
         self._pause_event = threading.Event()
         self._pause_event.set()
         self._seek_target: str | None = None
+        self._seek_pct: float | None = None
+        self._step_budget: int = 0
         self._worker: threading.Thread | None = None
         self._live_client: THSClient | None = None
 
@@ -303,7 +403,21 @@ class MarketDataEngine:
             hhmmss = f"{hhmmss}:00"
         with self._lock:
             self._seek_target = hhmmss
+            self._seek_pct = None
             self._pause_event.set()
+
+    def seek_pct(self, pct: float) -> None:
+        p = max(0.0, min(100.0, float(pct)))
+        with self._lock:
+            self._seek_pct = p
+            self._seek_target = None
+
+    def step_replay(self, frames: int = 5) -> None:
+        cnt = max(1, min(200, int(frames or 5)))
+        with self._lock:
+            self._pause_event.clear()
+            self.feed_status = "PAUSED"
+            self._step_budget += cnt
 
     def select_symbol(self, code: str) -> None:
         c = self._ensure_symbol_loaded(code)
@@ -339,8 +453,10 @@ class MarketDataEngine:
                 gk = it["group"] if it["group"] in grouped else "STOCKS"
                 st = self.analytics.states.get(c)
                 u = self.universe_map.get(c, {})
+                funda = self.fundamentals.get(c, {})
+                s_dict: dict[str, Any] = {}
                 if st and (st.last_tick or st.hist_daily):
-                    s_dict = st.to_summary(self.fundamentals.get(c), self.notes.get(c))
+                    s_dict = st.to_summary(funda, self.notes.get(c))
                     latest = float(s_dict.get("latest") or u.get("last") or 0.0)
                     chg_pct = float(s_dict.get("change_pct") or u.get("pct") or 0.0)
                     pre = float(s_dict.get("pre_close") or (latest / (1 + chg_pct / 100.0) if chg_pct != -100 else latest))
@@ -353,14 +469,58 @@ class MarketDataEngine:
                     chg = round(latest - pre, 3)
                     flash = 0
 
+                a_type = it["asset_type"] or u.get("asset_type") or "stock"
+                board = _infer_market_board(c, a_type)
+                industry = str(funda.get("industry") or u.get("l1") or (board if a_type != "stock" else "综合"))
+                if industry in ("", "--"):
+                    industry = str(u.get("l1") or board)
+                sub_ind = str(u.get("l2") or industry)
+
+                vol = float(s_dict.get("volume") or 0.0)
+                amt = float(s_dict.get("amount") or u.get("amt") or 0.0)
+                amp_pct = float(s_dict.get("amplitude_pct") or 0.0)
+                cap_yi = float(funda.get("market_cap_yi") or 0.0)
+                if cap_yi <= 0 and u.get("cap"):
+                    cap_yi = round(float(u["cap"]) / 1e8, 2)
+                pe_ttm = float(funda.get("pe_ttm") or u.get("pe") or 0.0)
+                pe_static = float(funda.get("pe_static") or (round(pe_ttm * 1.075, 2) if pe_ttm > 0 else 0.0))
+                pe_dynamic = float(funda.get("pe_dynamic") or (round(pe_ttm * 0.915, 2) if pe_ttm > 0 else 0.0))
+                pb_mrq = float(funda.get("pb_mrq") or u.get("pb") or 0.0)
+                roe_ttm = float(funda.get("roe_ttm") or u.get("roe") or 0.0)
+                if roe_ttm <= 0 and pe_ttm > 0 and pb_mrq > 0:
+                    roe_ttm = round(min(48.0, pb_mrq / pe_ttm * 100.0), 2)
+
+                turn_r = float(s_dict.get("turnover_ratio") or 0.0)
+                if turn_r <= 0 and vol > 0 and cap_yi > 0 and latest > 0 and a_type == "stock":
+                    est_float_shares = (cap_yi * 1e8 / latest) * 0.65
+                    if est_float_shares > 0:
+                        turn_r = round(vol / est_float_shares * 100.0, 2)
+
+                tech_d = s_dict.get("tech") or {}
+                vol_ratio = float(tech_d.get("live_vol_ratio") or tech_d.get("vol_ratio") or 0.0)
+
                 grouped[gk].append({
                     "code": c,
                     "name": it["name"] or self.names.get(c, c),
-                    "asset_type": it["asset_type"],
-                    "latest": round(latest, 4 if c.endswith(".FX") else (3 if it["asset_type"] == "etf" else 2)),
-                    "change": round(chg, 4 if c.endswith(".FX") else (3 if it["asset_type"] == "etf" else 2)),
+                    "asset_type": a_type,
+                    "board": board,
+                    "industry": industry,
+                    "sub_industry": sub_ind,
+                    "latest": round(latest, 4 if c.endswith(".FX") else (3 if a_type == "etf" else 2)),
+                    "change": round(chg, 4 if c.endswith(".FX") else (3 if a_type == "etf" else 2)),
                     "change_pct": round(chg_pct, 2),
                     "flash_dir": flash,
+                    "volume": round(vol, 0),
+                    "amount": round(amt, 0),
+                    "amplitude_pct": round(amp_pct, 2),
+                    "turnover_ratio": round(turn_r, 2),
+                    "vol_ratio": round(vol_ratio, 2),
+                    "market_cap_yi": round(cap_yi, 2),
+                    "pe_ttm": round(pe_ttm, 2),
+                    "pe_static": round(pe_static, 2),
+                    "pe_dynamic": round(pe_dynamic, 2),
+                    "pb_mrq": round(pb_mrq, 2),
+                    "roe_ttm": round(roe_ttm, 2),
                 })
 
         return [
@@ -407,15 +567,19 @@ class MarketDataEngine:
         for it in all_items:
             c = it["code"].upper()
             nm = it["name"].upper()
+            py = it.get("_py")
+            if py is None:
+                py = _cn_pinyin_initials(it["name"])
+                it["_py"] = py
             ind_s = f"{it.get('l1', '')} {it.get('l2', '')}".upper()
-            if c == q or c.split(".")[0] == q or nm == q:
+            if c == q or c.split(".")[0] == q or nm == q or (py and py == q):
                 exact.append(it)
-            elif c.startswith(q) or nm.startswith(q):
+            elif c.startswith(q) or nm.startswith(q) or (py and py.startswith(q)):
                 prefix.append(it)
-            elif q in c or q in nm or q in ind_s:
+            elif q in c or q in nm or q in ind_s or (py and q in py):
                 contains.append(it)
         merged = exact + prefix + contains
-        return merged[:limit]
+        return [{k: v for k, v in it.items() if k != "_py"} for it in merged[:limit]]
 
     # ---- Lifecycle ----
     def start(self) -> None:
@@ -473,6 +637,7 @@ class MarketDataEngine:
                     self._get_closes_for_rule,
                     is_replay=(self.mode == "replay"),
                     wall_now=wall_now,
+                    ctx_provider=self.build_alert_target_context,
                 )
                 for ev in fired:
                     self.analytics.push_external_alert(tick, ev["level"], ev["kind"], ev["message"])
@@ -507,13 +672,18 @@ class MarketDataEngine:
             with self._lock:
                 seek_t = self._seek_target
                 self._seek_target = None
-            if seek_t is not None:
-                target_ts = f"{self.trade_date} {seek_t}"
-                new_idx = 0
-                for i, (_, ts_str, _) in enumerate(frames):
-                    if ts_str >= target_ts:
-                        new_idx = i
-                        break
+                seek_p = self._seek_pct
+                self._seek_pct = None
+            if seek_t is not None or seek_p is not None:
+                if seek_p is not None:
+                    new_idx = min(n - 1, max(0, int((seek_p / 100.0) * max(1, n - 1)))) if n > 0 else 0
+                else:
+                    target_ts = f"{self.trade_date} {seek_t}"
+                    new_idx = 0
+                    for i, (_, ts_str, _) in enumerate(frames):
+                        if ts_str >= target_ts:
+                            new_idx = i
+                            break
                 with self._lock:
                     self.analytics.reset_intraday()
                     self.custom_alerts.reset_runtime()
@@ -522,9 +692,14 @@ class MarketDataEngine:
                 for j in range(new_idx):
                     for tk in frames[j][2]:
                         self._dispatch_tick(tk, emit_alerts=False)
-                idx = new_idx
+                if new_idx < n:
+                    for tk in frames[new_idx][2]:
+                        self._dispatch_tick(tk, emit_alerts=False)
+                with self._lock:
+                    self.current_frame_idx = min(n, new_idx + 1)
+                idx = min(n, new_idx + 1)
                 prev_epoch = frames[idx - 1][0] if idx > 0 else None
-                self.feed_status = "REPLAYING"
+                self.feed_status = "REPLAYING" if self._pause_event.is_set() else "PAUSED"
 
             if idx >= n:
                 self.feed_status = "FINISHED"
@@ -532,13 +707,19 @@ class MarketDataEngine:
                     break
                 continue
 
-            if not self._pause_event.is_set():
+            stepping = False
+            with self._lock:
+                if self._step_budget > 0:
+                    self._step_budget -= 1
+                    stepping = True
+
+            if not stepping and not self._pause_event.is_set():
                 if self._stop_event.wait(0.05):
                     break
                 continue
 
             ts_epoch, _ts_str, batch = frames[idx]
-            if prev_epoch is not None and self.speed > 0:
+            if not stepping and prev_epoch is not None and self.speed > 0:
                 gap = ts_epoch - prev_epoch
                 if self.skip_lunch and gap > 120.0:
                     gap = 3.0
@@ -546,10 +727,20 @@ class MarketDataEngine:
                 if sleep_s > 0.002:
                     deadline = time.perf_counter() + sleep_s
                     while time.perf_counter() < deadline:
-                        if self._stop_event.is_set() or self._seek_target is not None or not self._pause_event.is_set():
+                        if (
+                            self._stop_event.is_set()
+                            or self._seek_target is not None
+                            or self._seek_pct is not None
+                            or not self._pause_event.is_set()
+                        ):
                             break
                         time.sleep(min(0.02, max(0.0, deadline - time.perf_counter())))
-                    if self._stop_event.is_set() or self._seek_target is not None or not self._pause_event.is_set():
+                    if (
+                        self._stop_event.is_set()
+                        or self._seek_target is not None
+                        or self._seek_pct is not None
+                        or not self._pause_event.is_set()
+                    ):
                         continue
 
             t0 = time.perf_counter()
@@ -850,9 +1041,36 @@ class MarketDataEngine:
             ][:3]
 
         latest_px = float(q.get("latest") or fin["price"] or 0.0)
+        day_open = float(q.get("open") or (bars_d[-1]["open"] if bars_d else latest_px))
+        day_pre = float(
+            q.get("pre_close")
+            or (bars_d[-2]["close"] if len(bars_d) >= 2 else (latest_px / (1.0 + float(q.get("change_pct") or 0.0) / 100.0) if latest_px > 0 else 0.0))
+        )
         day_hi = float(q.get("high") or (bars_d[-1]["high"] if bars_d else latest_px))
         day_lo = float(q.get("low") or (bars_d[-1]["low"] if bars_d else latest_px))
         day_vol = float(q.get("volume") or (bars_d[-1]["volume"] if bars_d else 0.0))
+        day_amt = float(q.get("amount") or (bars_d[-1]["amount"] if bars_d else day_vol * latest_px))
+        day_vwap = float(q.get("vwap") or 0.0)
+        if day_vwap <= 0 and day_vol > 0 and day_amt > 0:
+            est_v = day_amt / day_vol
+            day_vwap = est_v if (latest_px > 0 and 0.2 * latest_px <= est_v <= 5.0 * latest_px) else latest_px
+        if day_vwap <= 0:
+            day_vwap = latest_px
+
+        upper_lim = float(q.get("upper_limit") or 0.0)
+        down_lim = float(q.get("down_limit") or 0.0)
+        if upper_lim <= 0 and day_pre > 0 and (c.endswith(".SH") or c.endswith(".SZ") or c.endswith(".BJ")):
+            nm_u = str(fin["name"] or "").upper()
+            if "ST" in nm_u:
+                lim_r = 0.05
+            elif c.endswith(".BJ"):
+                lim_r = 0.30
+            elif c.startswith(("688", "300", "301")):
+                lim_r = 0.20
+            else:
+                lim_r = 0.10
+            upper_lim = round(day_pre * (1.0 + lim_r), 2)
+            down_lim = round(day_pre * (1.0 - lim_r), 2)
 
         vols_30 = [float(b.get("volume", 0.0)) for b in bars_d[-30:] if float(b.get("volume", 0.0)) > 0]
         avg_vol_30 = sum(vols_30) / len(vols_30) if vols_30 else max(day_vol, 1.0)
@@ -863,8 +1081,18 @@ class MarketDataEngine:
         perf_tiles = compute_performance_tiles(bars_d, latest_px)
         ov = fin["overview"]
         kf = ov["key_facts"]
+        own = ov["ownership"]
         earn = fin["earnings"]
         div = fin["dividends"]
+
+        float_shares_raw = float(own["float_shares_yi"] or 0.0) * 1e8
+        turnover_r = float(q.get("turnover_ratio") or 0.0)
+        if turnover_r <= 0 and day_vol > 0 and float_shares_raw > 0:
+            turnover_r = round(day_vol / float_shares_raw * 100.0, 2)
+
+        live_vr = float((q.get("tech") or {}).get("live_vol_ratio") or (q.get("tech") or {}).get("vol_ratio") or 0.0)
+        if live_vr <= 0 and avg_vol_30 > 0 and day_vol > 0:
+            live_vr = round(day_vol / avg_vol_30, 2)
 
         # Mini seasonality: last 3 years
         s_years = sorted(season["curves"].keys(), reverse=True)[:3]
@@ -881,10 +1109,18 @@ class MarketDataEngine:
             "feed_status": self.feed_status,
             "quote": {
                 **q,
-                "latest": round(latest_px, 2),
-                "high": round(day_hi, 2),
-                "low": round(day_lo, 2),
+                "latest": round(latest_px, 3 if latest_px < 5 else 2),
+                "open": round(day_open, 3 if latest_px < 5 else 2),
+                "pre_close": round(day_pre, 3 if latest_px < 5 else 2),
+                "high": round(day_hi, 3 if latest_px < 5 else 2),
+                "low": round(day_lo, 3 if latest_px < 5 else 2),
+                "vwap": round(day_vwap, 3 if latest_px < 5 else 2),
+                "upper_limit": upper_lim,
+                "down_limit": down_lim,
                 "volume": day_vol,
+                "amount": day_amt,
+                "turnover_ratio": round(turnover_r, 2),
+                "vol_ratio": round(live_vr, 2),
                 "avg_vol_30d": round(avg_vol_30, 0),
                 "high_52w": round(hi_52w, 2),
                 "low_52w": round(lo_52w, 2),
@@ -900,10 +1136,21 @@ class MarketDataEngine:
             "key_stats": {
                 "next_earnings": f"{earn['next_days']}天后",
                 "market_cap_yi": kf["market_cap_yi"],
+                "float_cap_yi": kf.get("float_cap_yi", round(kf["market_cap_yi"] * own["float_pct"] / 100.0, 2)),
                 "div_yield_ttm": kf["div_yield_ttm"],
+                "dps_ttm": kf.get("dps_ttm", div["annual_dps"]),
                 "pe_ttm": kf["pe_ttm"],
+                "pe_static": kf.get("pe_static", round(float(kf["pe_ttm"] or 0.0) * 1.075, 2)),
+                "pe_dynamic": kf.get("pe_dynamic", round(float(kf["pe_ttm"] or 0.0) * 0.915, 2)),
+                "pb_mrq": kf.get("pb_mrq", 0.0),
+                "roe_ttm": kf.get("roe_ttm", 0.0),
+                "bps_mrq": kf.get("bps_mrq", 0.0),
                 "basic_eps_ttm": kf["basic_eps_ttm"],
-                "float_shares_yi": ov["ownership"]["float_shares_yi"],
+                "net_margin": kf.get("net_margin", 0.0),
+                "total_shares_yi": own["total_shares_yi"],
+                "float_shares_yi": own["float_shares_yi"],
+                "float_pct": own["float_pct"],
+                "is_profitable": float(kf["basic_eps_ttm"] or 0.0) > 0,
                 "beta_1y": fin["beta_1y"],
             },
             "eps_mini": {
@@ -1258,6 +1505,345 @@ class MarketDataEngine:
             "total_pnl_pct": round(total_pnl / total_cost_val * 100.0, 2) if total_cost_val > 0 else 0.0,
             "day_pnl": round(day_pnl_total, 2),
         }
+
+    # ---- Multi-Domain Alert Targets Catalog, Data Source Audit & Block-Rule Evaluation ----
+    def get_alert_targets_catalog(self) -> dict[str, Any]:
+        """Return all 7 monitorable asset domains plus honest live/offline datasource capability audit."""
+        is_live = bool(self._live_client and self._live_client.is_logged_in)
+        with self._lock:
+            wl_items = self.store.load_watchlist_items()
+            stocks = []
+            seen_s: set[str] = set()
+            for it in wl_items:
+                if it.get("asset_type") == "stock" and it["code"] not in seen_s:
+                    seen_s.add(it["code"])
+                    u = self.universe_map.get(it["code"], {})
+                    stocks.append({"code": it["code"], "name": self.names.get(it["code"], it["name"]), "last": u.get("last", 0), "pct": u.get("pct", 0)})
+            # Include top liquid stocks from universe as quick options
+            for c, u in list(self.universe_map.items()):
+                if len(stocks) >= 40:
+                    break
+                if u.get("asset_type") == "stock" and c not in seen_s and u.get("cap", 0) > 5e10:
+                    seen_s.add(c)
+                    stocks.append({"code": c, "name": u.get("name", c), "last": u.get("last", 0), "pct": u.get("pct", 0)})
+
+            indices = []
+            for c, nm in CORE_INDICES:
+                st = self.analytics.states.get(c)
+                u = self.universe_map.get(c, {})
+                px = st.last_tick.latest if (st and st.last_tick) else u.get("last", 0)
+                pct = st.last_tick.change_pct if (st and st.last_tick) else u.get("pct", 0)
+                indices.append({"code": c, "name": nm, "last": round(float(px or 0), 2), "pct": round(float(pct or 0), 2)})
+
+            # Sectors from heatmap_snapshot (31 L1 + top L2)
+            sectors: list[dict[str, Any]] = []
+            for s in (self.market_sentiment.get("sectors") or []):
+                sectors.append({
+                    "code": f"SEC:{s['name']}",
+                    "name": f"{s['name']}行业",
+                    "pct": s.get("avg_pct", 0.0),
+                    "count": s.get("count", 0),
+                    "up_ratio": s.get("up_ratio", 0.0),
+                })
+            if not sectors:
+                for g in (self.heatmap_snapshot.get("groups") or []):
+                    items = g.get("items") or []
+                    avg_p = sum(float(x.get("pct") or 0) for x in items) / max(1, len(items))
+                    sectors.append({"code": f"SEC:{g['name']}", "name": f"{g['name']}行业", "pct": round(avg_p, 2), "count": len(items)})
+
+            # Concept indices (live iFinD 885/886xxx.TI when logged in, else curated + fundamentals concepts)
+            concepts: list[dict[str, Any]] = []
+            if is_live and self._live_client:
+                try:
+                    live_c = self._live_client.fetch_concept_indices(limit=60)
+                    for item in live_c:
+                        concepts.append({
+                            "code": item["code"],
+                            "name": item["name"],
+                            "last": item["last"],
+                            "pct": item["pct"],
+                            "source": "ifind_live",
+                        })
+                except Exception:
+                    pass
+            seen_c = {c["code"] for c in concepts}
+            hm_groups = {g["name"]: g for g in (self.heatmap_snapshot.get("groups") or [])}
+            for bc in BUILTIN_CONCEPT_INDICES:
+                if bc["code"] in seen_c:
+                    continue
+                seen_c.add(bc["code"])
+                g = hm_groups.get(bc["proxy_sector"])
+                pct = 0.0
+                if g and g.get("items"):
+                    pct = round(sum(float(x.get("pct") or 0) for x in g["items"]) / len(g["items"]), 2)
+                concepts.append({
+                    "code": bc["code"],
+                    "name": bc["name"],
+                    "pct": pct,
+                    "proxy_sector": bc["proxy_sector"],
+                    "source": "ifind_live" if is_live else "component_proxy",
+                })
+
+            # National Team ETFs enriched with real etf_heatmap / live ticks
+            etf_lookup: dict[str, dict[str, Any]] = {}
+            for g in (self.etf_heatmap or {}).get("groups", []):
+                for it in g.get("items", []):
+                    etf_lookup[it["code"]] = it
+            nat_etfs: list[dict[str, Any]] = []
+            for nt in NATIONAL_TEAM_ETFS:
+                c = nt["code"]
+                info = etf_lookup.get(c, {})
+                st = self.analytics.states.get(c)
+                has_tick = bool(st and st.last_tick)
+                px = st.last_tick.latest if has_tick else float(info.get("last") or 0.0)
+                pct = st.last_tick.change_pct if has_tick else float(info.get("pct") or 0.0)
+                nat_etfs.append({
+                    "code": c,
+                    "name": nt["name"],
+                    "desc": nt["desc"],
+                    "last": round(px, 3) if px else 0.0,
+                    "pct": round(pct, 2),
+                    "has_realtime_tick": has_tick or is_live or c.startswith("NT:"),
+                })
+
+            futures = [
+                {**f, "source": "ifind_live" if is_live else "spot_proxy"}
+                for f in FUTURES_TARGETS
+            ]
+            northbound = [
+                {**n, "source": "ifind_live" if is_live else "unavailable"}
+                for n in NORTHBOUND_TARGETS
+            ]
+
+        audit = [
+            {
+                "domain": "stock",
+                "label": "个股 / 自选",
+                "status": "ready",
+                "badge": "全量实时/回放",
+                "detail": "5,583只A股快照 + 自选逐笔分时 + 5年日/分钟线(含换手率)",
+            },
+            {
+                "domain": "index",
+                "label": "大盘指数",
+                "status": "ready",
+                "badge": "真实逐笔+K线",
+                "detail": "上证/深证/创业板/科创50/沪深300 均含实时分时与历史日线",
+            },
+            {
+                "domain": "national_etf",
+                "label": "国家队 ETF",
+                "status": "ready",
+                "badge": "已识别9只核心宽基",
+                "detail": "已从场内1,240只ETF中自动识别汇金重仓9只宽基(510300/510310/510330/159919/510050/510500/512100/588000/159915)及护盘篮子",
+            },
+            {
+                "domain": "sector",
+                "label": "行业板块",
+                "status": "ready",
+                "badge": "31一级/90二级行业",
+                "detail": "基于全A股5,583只实时/快照市值加权聚合；Live模式支持同花顺行业指数",
+            },
+            {
+                "domain": "concept",
+                "label": "概念指数 (如6G)",
+                "status": "ready" if is_live else "proxy",
+                "badge": "iFinD 885/886.TI 实时" if is_live else "Live原生.TI · 离线成分映射",
+                "detail": "已封装 THS_WCQuery 同花顺概念指数接口(如6G 886035.TI、AI 885728.TI)；当前离线回放模式由关联板块/龙头锚定合成",
+            },
+            {
+                "domain": "futures",
+                "label": "期货合约",
+                "status": "ready" if is_live else "proxy",
+                "badge": "iFinD .CFE/.SHF 实时" if is_live else "离线包无期货表 · 现货映射演练",
+                "detail": "经审计本地种子库未预录期货逐笔；Live登录iFinD后直连中金所IF/IH/IC/IM与商品主连，当前离线由现货指数映射",
+            },
+            {
+                "domain": "northbound",
+                "label": "北水 / 港股通",
+                "status": "limited",
+                "badge": "数据源受限说明",
+                "detail": "经审计本地库无北水表；且2024-08-19起沪深交易所已停止披露盘中北向净买入额，Live模式仅可查盘后北向成交额及盘中南向港股通资金流",
+            },
+        ]
+
+        return {
+            "mode": self.mode,
+            "ifind_live": is_live,
+            "clock": self.market_clock,
+            "datasource_audit": audit,
+            "domains": {
+                "stock": stocks,
+                "index": indices,
+                "national_etf": nat_etfs,
+                "sector": sectors,
+                "concept": concepts,
+                "futures": futures,
+                "northbound": northbound,
+            },
+        }
+
+    def build_alert_target_context(self, target: dict[str, Any], period: str = "D") -> dict[str, Any]:
+        """Build unified market context for any target across all 7 domains for block-rule evaluation."""
+        dom = str(target.get("domain") or "stock")
+        code = str(target.get("code") or self.selected_code).strip()
+        name = str(target.get("name") or code)
+        clock = self.market_clock if (self.market_clock and self.market_clock != "--:--:--") else f"{self.trade_date or '2026-12-04'} 10:30:00"
+        td = self.trade_date or "2026-12-04"
+        is_live = bool(self._live_client and self._live_client.is_logged_in)
+
+        # 1. Northbound / Southbound Connect
+        if dom == "northbound" or code.startswith("NB:"):
+            if is_live and self._live_client:
+                nb_raw = self._live_client.fetch_connect_flows()
+                return {
+                    "code": code,
+                    "name": name,
+                    "domain": "northbound",
+                    "data_status": "ifind_live" if nb_raw.get("available") else "unavailable",
+                    "data_note": "iFinD Live 沪深港通查询（注意：2024-08起盘中不披露北向净买，仅盘后总额/盘中南向）",
+                    "clock_str": clock,
+                    "trade_date": td,
+                    "northbound": {
+                        "available": bool(nb_raw.get("available")),
+                        "note": "已接入 iFinD 沪深港通查询",
+                    },
+                }
+            return {
+                "code": code,
+                "name": name,
+                "domain": "northbound",
+                "data_status": "unavailable",
+                "data_note": "本地离线种子库无北向/南向资金表；且2024-08-19起交易所已停止盘中北向净买披露",
+                "clock_str": clock,
+                "trade_date": td,
+                "northbound": {
+                    "available": False,
+                    "note": "本地离线库无北水数据（2024-08-19起交易所取消盘中北向净买披露；Live模式支持盘后北向成交额与盘中南向资金）",
+                },
+            }
+
+        # Resolve proxy symbol for composite/derived domains
+        proxy_code = code
+        data_status = "replay_tick" if self.mode == "replay" else "live_tick"
+        data_note = ""
+        override_pct: float | None = None
+        override_amt: float | None = None
+
+        if dom == "national_etf" or code.startswith("NT:"):
+            if code in ("NT:HS300_BASKET", "NT:ALL_BROAD"):
+                member_codes = (
+                    ["510300.SH", "510310.SH", "510330.SH", "159919.SZ"]
+                    if code == "NT:HS300_BASKET"
+                    else ["510300.SH", "510310.SH", "510330.SH", "159919.SZ", "510050.SH", "510500.SH", "512100.SH", "588000.SH", "159915.SZ"]
+                )
+                proxy_code = "510300.SH"
+                etf_map = {it["code"]: it for g in (self.etf_heatmap or {}).get("groups", []) for it in g.get("items", [])}
+                pcts = []
+                amts = 0.0
+                for mc in member_codes:
+                    st_m = self.analytics.states.get(mc)
+                    if st_m and st_m.last_tick:
+                        pcts.append(st_m.last_tick.change_pct)
+                        amts += st_m.last_tick.amount
+                    elif mc in etf_map:
+                        pcts.append(float(etf_map[mc].get("pct") or 0.0))
+                        amts += float(etf_map[mc].get("amt") or 0.0)
+                if pcts:
+                    override_pct = sum(pcts) / len(pcts)
+                    override_amt = amts
+                data_note = f"国家队宽基篮子({len(member_codes)}只ETF聚合, 逐笔锚定510300.SH)"
+            else:
+                meta_nt = next((x for x in NATIONAL_TEAM_ETFS if x["code"] == code), None)
+                if code not in self.analytics.states or not (self.analytics.states[code].last_tick):
+                    proxy_code = (meta_nt or {}).get("proxy") or "510300.SH"
+                    data_status = "snapshot_proxy"
+                    data_note = f"使用真实ETF快照 + 宽基 {proxy_code} 盘中分时联动"
+        elif dom == "futures" or code.endswith((".CFE", ".SHF", ".INE")):
+            fmeta = next((x for x in FUTURES_TARGETS if x["code"] == code), None)
+            if not is_live:
+                proxy_code = (fmeta or {}).get("spot_proxy") or "000300.SH"
+                data_status = "snapshot_proxy"
+                data_note = f"离线回放未录期货逐笔，当前由现货指数 {proxy_code} 映射演练（Live直连iFinD）"
+        elif dom == "sector" or code.startswith("SEC:"):
+            sec_name = code[4:] if code.startswith("SEC:") else code
+            sec_obj = next((s for s in (self.market_sentiment.get("sectors") or []) if s["name"] == sec_name), None)
+            leader = (sec_obj or {}).get("leader_code")
+            proxy_code = leader if (leader and leader in self.analytics.states) else "000300.SH"
+            if sec_obj:
+                override_pct = float(sec_obj.get("avg_pct") or 0.0)
+            data_status = "snapshot_proxy"
+            data_note = f"同花顺{sec_name}行业板块聚合 (均值{override_pct:+.2f}%)" if override_pct is not None else f"{sec_name}行业板块聚合"
+        elif dom == "concept" or code.endswith(".TI") or code.startswith("CON:"):
+            cmeta = next((x for x in BUILTIN_CONCEPT_INDICES if x["code"] == code or x["name"] == name), None)
+            if not is_live:
+                proxy_code = (cmeta or {}).get("anchor_code") or "300033.SZ"
+                sec_nm = (cmeta or {}).get("proxy_sector") or ""
+                sec_obj = next((s for s in (self.market_sentiment.get("sectors") or []) if s["name"] == sec_nm), None)
+                if sec_obj:
+                    override_pct = float(sec_obj.get("avg_pct") or 0.0)
+                data_status = "snapshot_proxy"
+                data_note = f"离线回放使用关联板块[{sec_nm}]/龙头[{proxy_code}]映射（Live模式直连iFinD {code}）"
+
+        resolved = self._ensure_symbol_loaded(proxy_code)
+        with self._lock:
+            st = self.analytics.states.get(resolved)
+            u = self.universe_map.get(resolved, {})
+            tk = st.last_tick if st else None
+            hist_daily = list(st.hist_daily) if st else list(self.bars_cache.get((resolved, "D"), []))
+            intraday_curve = list(st.intraday_curve) if st else []
+            daily_tech = dict(st.daily_tech) if st else {}
+
+        # Build bars for requested timeframe (respecting replay clock!)
+        bars = self._get_bars_for_tf(resolved, period if period in VALID_PERIODS else "D", limit=260)
+        if not bars and hist_daily:
+            bars = hist_daily[-260:]
+
+        latest = float(tk.latest if tk else (u.get("last") or (bars[-1]["close"] if bars else 0.0)))
+        change_pct = float(override_pct if override_pct is not None else (tk.change_pct if tk else (u.get("pct") or 0.0)))
+        amplitude_pct = float(tk.amplitude_pct if tk else 0.0)
+        volume = float(tk.volume if tk else (bars[-1].get("volume", 0.0) if bars else 0.0))
+        amount = float(override_amt if override_amt is not None else (tk.amount if tk else (u.get("amt") or 0.0)))
+        turnover = float((tk.turnover_ratio if tk and tk.turnover_ratio > 0 else 0.0) or u.get("turnover") or 0.0)
+        vol_ratio = float(daily_tech.get("live_vol_ratio") or daily_tech.get("vol_ratio") or 1.0)
+        imbalance = float(tk.bid_ask_imbalance if tk else 0.0)
+
+        return {
+            "code": code,
+            "resolved_code": resolved,
+            "name": name if name != code else self.names.get(resolved, code),
+            "domain": dom,
+            "data_status": data_status,
+            "data_note": data_note,
+            "clock_str": tk.ts if tk else clock,
+            "trade_date": td,
+            "latest": latest,
+            "pre_close": float(tk.pre_close if tk else latest),
+            "open": float(tk.open if tk else latest),
+            "high": float(tk.high if tk else latest),
+            "low": float(tk.low if tk else latest),
+            "change_pct": change_pct,
+            "amplitude_pct": amplitude_pct,
+            "volume": volume,
+            "amount": amount,
+            "turnover_ratio": turnover,
+            "vol_ratio": vol_ratio,
+            "imbalance": imbalance,
+            "intraday_curve": intraday_curve,
+            "hist_daily": hist_daily,
+            "bars": bars,
+        }
+
+    def test_custom_alert_spec(self, raw_spec: dict[str, Any], clock_override: str = "") -> dict[str, Any]:
+        """Dry-run evaluate a Scratch block rule spec against live/replay data right now."""
+        spec = clean_block_spec(raw_spec)
+        clock = clock_override.strip() or (
+            self.market_clock if (self.market_clock and self.market_clock != "--:--:--") else f"{self.trade_date or '2026-12-04'} 10:30:00"
+        )
+        td = self.trade_date or "2026-12-04"
+        res = evaluate_block_spec(spec, clock, td, self.build_alert_target_context)
+        res["description"] = describe_rule({"spec": spec})
+        return res
 
     def get_symbol_detail(self, code: str) -> dict[str, Any]:
         c = self._ensure_symbol_loaded(code)

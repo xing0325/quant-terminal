@@ -460,5 +460,497 @@ class TestSharedGPTOAuthPool(unittest.TestCase):
         self.assertAlmostEqual(summary["accounts"][0]["quota"]["remaining_5h_pct"], 72.0)
 
 
+class TestScratchBlockAlertsAndOCR(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = TickStore(Path(self.tmp.name) / "blocks.db")
+        self.mgr = CustomAlertManager(self.store)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_time_windows_timezone_open_and_node_negation(self):
+        from quant_terminal.custom_alerts import evaluate_time_window
+
+        # 10:00 Beijing == 21:00 EST (America/New_York in December, UTC-5)
+        ok_bj, _ = evaluate_time_window(
+            {"type": "tz_range", "tz": "Asia/Shanghai", "start": "09:30", "end": "10:30", "negate": False},
+            "2026-12-04 10:00:00",
+        )
+        self.assertTrue(ok_bj)
+        ok_ny, _ = evaluate_time_window(
+            {"type": "tz_range", "tz": "America/New_York", "start": "20:30", "end": "21:30", "negate": False},
+            "2026-12-04 10:00:00",
+        )
+        self.assertTrue(ok_ny)
+
+        # Since open: 10:00 is 30 min elapsed
+        ok_open, _ = evaluate_time_window({"type": "since_open", "start_min": 0, "end_min": 30}, "2026-12-04 10:00:00")
+        self.assertTrue(ok_open)
+        ok_open_neg, _ = evaluate_time_window(
+            {"type": "since_open", "start_min": 0, "end_min": 30, "negate": True}, "2026-12-04 10:00:00"
+        )
+        self.assertFalse(ok_open_neg)
+
+        # Near tail_30 (14:30) -5/+10 -> 14:35 hits, 11:00 misses
+        ok_node, _ = evaluate_time_window(
+            {"type": "near_node", "node": "tail_30", "before_min": 5, "after_min": 10}, "2026-12-04 14:35:00"
+        )
+        self.assertTrue(ok_node)
+        miss_node, _ = evaluate_time_window(
+            {"type": "near_node", "node": "tail_30", "before_min": 5, "after_min": 10}, "2026-12-04 11:00:00"
+        )
+        self.assertFalse(miss_node)
+
+    def test_block_tree_turnover_vwap_boll_ma_and_not_logic(self):
+        from quant_terminal.custom_alerts import clean_block_spec, evaluate_block_spec
+
+        # Construct synthetic market context with:
+        # - 5d avg turnover = 2.0%, today turnover = 4.6% (2.3x -> hits >= 2.0)
+        # - intraday curve white line touching/crossing yellow VWAP 3 times
+        # - BOLL(4, 2) golden cross (prev close <= mid, cur close > mid)
+        # - MA(3) touched 3 times in last 6 bars
+        hist_daily = [
+            {"time": f"2026-11-{20+i:02d}", "open": 100, "high": 102, "low": 98, "close": 100.0, "volume": 10000, "turnover_ratio": 2.0}
+            for i in range(6)
+        ]
+        bars_d = [
+            {"time": "2026-11-26", "open": 100, "high": 102, "low": 98, "close": 100.0},
+            {"time": "2026-11-27", "open": 100, "high": 101, "low": 99, "close": 100.0},
+            {"time": "2026-11-28", "open": 100, "high": 101, "low": 99, "close": 100.0},
+            {"time": "2026-11-29", "open": 100, "high": 101, "low": 97, "close": 98.0},
+            {"time": "2026-11-30", "open": 98, "high": 100, "low": 97, "close": 98.0},
+            {"time": "2026-12-04", "open": 98, "high": 104, "low": 98, "close": 103.0},
+        ]
+        intraday_curve = [
+            {"raw_time": "2026-12-04 09:31:00", "price": 101.0, "vwap": 100.0},
+            {"raw_time": "2026-12-04 09:35:00", "price": 100.02, "vwap": 100.0},  # touch 1
+            {"raw_time": "2026-12-04 09:40:00", "price": 101.5, "vwap": 100.0},
+            {"raw_time": "2026-12-04 09:45:00", "price": 99.98, "vwap": 100.0},   # touch 2
+            {"raw_time": "2026-12-04 09:50:00", "price": 98.8, "vwap": 100.0},
+            {"raw_time": "2026-12-04 09:55:00", "price": 100.05, "vwap": 100.0},  # touch 3
+        ]
+
+        def mock_ctx(target, period):
+            return {
+                "code": target["code"],
+                "name": target["name"],
+                "domain": target["domain"],
+                "data_status": "replay_tick",
+                "clock_str": "2026-12-04 10:00:00",
+                "trade_date": "2026-12-04",
+                "latest": 103.0,
+                "change_pct": 3.0,
+                "turnover_ratio": 4.6,
+                "volume": 25000,
+                "hist_daily": hist_daily,
+                "bars": bars_d,
+                "intraday_curve": intraday_curve,
+            }
+
+        spec = clean_block_spec({
+            "name": "全特异功能联合积木规则",
+            "time_mode": "ALL",
+            "time_windows": [{"id": "tw1", "type": "since_open", "start_min": 0, "end_min": 45, "negate": False}],
+            "logic": {
+                "kind": "group",
+                "id": "root",
+                "op": "AND",
+                "negate": False,
+                "children": [
+                    {
+                        "kind": "cond", "id": "c_turn", "negate": False,
+                        "target": {"domain": "stock", "code": "300033.SZ", "name": "同花顺"},
+                        "cond_type": "turnover_anomaly",
+                        "params": {"lookback_days": 5, "metric": "ratio", "op": ">=", "threshold": 2.0, "annualize_intraday": False},
+                    },
+                    {
+                        "kind": "cond", "id": "c_vwap", "negate": False,
+                        "target": {"domain": "stock", "code": "300033.SZ", "name": "同花顺"},
+                        "cond_type": "intraday_vwap_touch",
+                        "params": {"mode": "touch", "count_op": ">=", "count": 3, "tolerance_pct": 0.1},
+                    },
+                    {
+                        "kind": "cond", "id": "c_boll", "negate": False,
+                        "target": {"domain": "concept", "code": "886035.TI", "name": "6G概念指数"},
+                        "cond_type": "boll_signal",
+                        "params": {"period": "D", "n": 4, "k": 2.0, "signal": "golden_cross"},
+                    },
+                    {
+                        "kind": "cond", "id": "c_ma", "negate": False,
+                        "target": {"domain": "national_etf", "code": "510300.SH", "name": "沪深300ETF"},
+                        "cond_type": "ma_touch_cross",
+                        "params": {"period": "D", "ma_kind": "SMA", "ma_n": 3, "event": "touch", "window_bars": 5, "count_op": ">=", "count": 2},
+                    },
+                    {
+                        # Negated condition: NOT(change_pct <= -5%) -> True!
+                        "kind": "cond", "id": "c_not", "negate": True,
+                        "target": {"domain": "futures", "code": "IF00.CFE", "name": "IF主连"},
+                        "cond_type": "price_pct",
+                        "params": {"field": "change_pct", "op": "<=", "value": -5.0},
+                    },
+                ],
+            },
+        })
+
+        res = evaluate_block_spec(spec, "2026-12-04 10:00:00", "2026-12-04", mock_ctx)
+        self.assertTrue(res["time_ok"])
+        self.assertTrue(res["logic_ok"])
+        self.assertTrue(res["matched"])
+        for cid in ("c_turn", "c_vwap", "c_boll", "c_ma", "c_not"):
+            self.assertTrue(res["node_traces"][cid]["ok"], msg=f"Failed node {cid}: {res['node_traces'][cid]}")
+
+        # Persists cleanly in SQLite and triggers in replay isolation
+        saved = self.mgr.upsert({"rule_type": "blocks", "name": spec["name"], "mode": "once", "spec": spec})
+        self.assertEqual(saved["rule_type"], "blocks")
+        reloaded = self.store.load_custom_alerts()
+        self.assertEqual(len(reloaded), 1)
+        self.assertEqual(reloaded[0]["rule_type"], "blocks")
+
+        ev = self.mgr.evaluate_tick(
+            _make_tick("300033.SZ", 103.0, 3.0, ts="2026-12-04 10:00:00"),
+            lambda c, p: None,
+            is_replay=True,
+            wall_now=200.0,
+            ctx_provider=mock_ctx,
+        )
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0]["kind"], "积木策略提醒")
+
+    def test_ocr_broker_table_parser_and_batch_sync(self):
+        from quant_terminal.ocr_service import parse_ocr_boxes_to_positions
+
+        universe = {
+            "600519.SH": {"code": "600519.SH", "name": "贵州茅台", "last": 1480.0, "asset_type": "stock"},
+            "300750.SZ": {"code": "300750.SZ", "name": "宁德时代", "last": 265.0, "asset_type": "stock"},
+            "688981.SH": {"code": "688981.SH", "name": "中芯国际", "last": 92.5, "asset_type": "stock"},
+            "510300.SH": {"code": "510300.SH", "name": "华泰柏瑞沪深300ETF", "last": 4.08, "asset_type": "etf"},
+        }
+        names = {k: v["name"] for k, v in universe.items()}
+        # Simulated Vision OCR boxes for mobile dual-row broker holding cards
+        boxes = [
+            {"text": "名称/市值", "x": 0.05, "y": 0.05, "w": 0.18, "h": 0.03, "conf": 0.99},
+            {"text": "盈亏", "x": 0.32, "y": 0.05, "w": 0.12, "h": 0.03, "conf": 0.99},
+            {"text": "持仓/可用", "x": 0.54, "y": 0.05, "w": 0.18, "h": 0.03, "conf": 0.99},
+            {"text": "成本/现价", "x": 0.78, "y": 0.05, "w": 0.18, "h": 0.03, "conf": 0.99},
+            # Card 1: 贵州茅台 200股 @ 1450.50
+            {"text": "贵州茅台", "x": 0.05, "y": 0.14, "w": 0.16, "h": 0.03, "conf": 0.99},
+            {"text": "+5900.00", "x": 0.32, "y": 0.14, "w": 0.14, "h": 0.03, "conf": 0.98},
+            {"text": "200", "x": 0.56, "y": 0.14, "w": 0.10, "h": 0.03, "conf": 0.99},
+            {"text": "1450.50", "x": 0.79, "y": 0.14, "w": 0.14, "h": 0.03, "conf": 0.99},
+            {"text": "296000.00", "x": 0.05, "y": 0.18, "w": 0.16, "h": 0.026, "conf": 0.98},
+            {"text": "+2.03%", "x": 0.32, "y": 0.18, "w": 0.12, "h": 0.026, "conf": 0.98},
+            {"text": "200", "x": 0.56, "y": 0.18, "w": 0.10, "h": 0.026, "conf": 0.98},
+            {"text": "1480.00", "x": 0.79, "y": 0.18, "w": 0.14, "h": 0.026, "conf": 0.98},
+            # Card 2: 中芯国际 1500股 @ 88.20 (new stock)
+            {"text": "中芯国际", "x": 0.05, "y": 0.28, "w": 0.16, "h": 0.03, "conf": 0.99},
+            {"text": "+6450.00", "x": 0.32, "y": 0.28, "w": 0.14, "h": 0.03, "conf": 0.98},
+            {"text": "1500", "x": 0.56, "y": 0.28, "w": 0.10, "h": 0.03, "conf": 0.99},
+            {"text": "88.20", "x": 0.79, "y": 0.28, "w": 0.12, "h": 0.03, "conf": 0.99},
+            {"text": "138750.00", "x": 0.05, "y": 0.32, "w": 0.16, "h": 0.026, "conf": 0.98},
+            {"text": "+4.88%", "x": 0.32, "y": 0.32, "w": 0.12, "h": 0.026, "conf": 0.98},
+            {"text": "1500", "x": 0.56, "y": 0.32, "w": 0.10, "h": 0.026, "conf": 0.98},
+            {"text": "92.50", "x": 0.79, "y": 0.32, "w": 0.12, "h": 0.026, "conf": 0.98},
+        ]
+        parsed = parse_ocr_boxes_to_positions(boxes, universe, names, existing_positions=self.store.load_portfolio())
+        self.assertEqual(len(parsed["items"]), 2)
+        by_c = {it["code"]: it for it in parsed["items"]}
+        self.assertEqual(by_c["600519.SH"]["shares"], 200.0)
+        self.assertAlmostEqual(by_c["600519.SH"]["avg_cost"], 1450.5)
+        self.assertEqual(by_c["600519.SH"]["diff_status"], "changed")
+        self.assertEqual(by_c["688981.SH"]["shares"], 1500.0)
+        self.assertAlmostEqual(by_c["688981.SH"]["avg_cost"], 88.2)
+        self.assertEqual(by_c["688981.SH"]["diff_status"], "new")
+
+        # Test atomic batch_sync (merge vs replace)
+        st_merge = self.store.sync_portfolio_positions(parsed["items"], mode="merge")
+        self.assertEqual(st_merge["inserted"], 1)
+        self.assertEqual(st_merge["updated"], 1)
+        st_rep = self.store.sync_portfolio_positions(parsed["items"], mode="replace")
+        self.assertEqual(st_rep["removed"], 4)
+        self.assertEqual(len(self.store.load_portfolio()), 2)
+
+    def test_multimodal_llm_vision_json_parser_and_routing(self):
+        from quant_terminal.ocr_service import parse_llm_vision_holdings
+
+        universe = {
+            "600519.SH": {"code": "600519.SH", "name": "贵州茅台", "last": 1513.0, "asset_type": "stock"},
+            "510300.SH": {"code": "510300.SH", "name": "华泰柏瑞沪深300etf", "last": 4.08, "asset_type": "etf", "cap": 2.3e11},
+        }
+        names = {k: v["name"] for k, v in universe.items()}
+        fake_llm_reply = """```json
+        {
+          "broker": "东方财富",
+          "positions": [
+            {"code": "600519", "name": "贵州茅台", "shares": 300, "avg_cost": 1442.5, "market_value": 453900, "note": "普通户"},
+            {"code": "", "name": "沪深300ETF", "shares": 15000, "avg_cost": 3.88, "market_value": 61200, "note": ""}
+          ]
+        }
+        ```"""
+        out = parse_llm_vision_holdings(fake_llm_reply, universe, names, existing_positions=self.store.load_portfolio())
+        self.assertEqual(out["broker"], "东方财富")
+        self.assertEqual(len(out["items"]), 2)
+        by_c = {x["code"]: x for x in out["items"]}
+        self.assertEqual(by_c["600519.SH"]["shares"], 300.0)
+        self.assertAlmostEqual(by_c["600519.SH"]["avg_cost"], 1442.5)
+        self.assertEqual(by_c["510300.SH"]["shares"], 15000.0)
+        self.assertAlmostEqual(by_c["510300.SH"]["avg_cost"], 3.88)
+
+
+class TestPEMultiCaliberMetrics(unittest.TestCase):
+    def setUp(self):
+        from quant_terminal.config import TerminalConfig
+        from quant_terminal.engine import MarketDataEngine
+
+        self.tmp = tempfile.TemporaryDirectory()
+        db_path = Path(self.tmp.name) / "pe_test.db"
+        store = TickStore(db_path)
+        store.save_fundamentals(
+            "2026-12-04",
+            {
+                "300033.SZ": {
+                    "market_cap_yi": 1720.0,
+                    "pe_ttm": 42.5,
+                    "pb_mrq": 18.2,
+                    "roe_ttm": 24.5,
+                },
+                "600519.SH": {
+                    "market_cap_yi": 18500.0,
+                    "pe_ttm": 22.4,
+                    "pe_static": 24.8,
+                    "pe_dynamic": 19.6,
+                    "pb_mrq": 8.1,
+                    "roe_ttm": 34.2,
+                },
+            },
+        )
+        cfg = TerminalConfig(db_path=str(db_path))
+        self.engine = MarketDataEngine(config=cfg, mode="replay", store=store, speed=10.0)
+
+    def tearDown(self):
+        self.engine.stop()
+        self.tmp.cleanup()
+
+    def test_build_financial_pack_pe_calibers_and_overrides(self):
+        from quant_terminal.financials_service import build_financial_pack
+
+        # 1. Default computation without raw pe_static/pe_dynamic overrides -> distinct fiscal/forward calibers
+        pack = build_financial_pack(
+            "300033.SZ",
+            "同花顺",
+            320.0,
+            funda={"market_cap_yi": 1720.0, "pe_ttm": 42.5, "pb_mrq": 18.2},
+        )
+        kf = pack["overview"]["key_facts"]
+        val = pack["overview"]["valuation"]
+        for key in ("pe_ttm", "pe_static", "pe_dynamic"):
+            self.assertIn(key, kf)
+            self.assertIn(key, val)
+            self.assertGreater(kf[key], 0.0)
+            self.assertAlmostEqual(kf[key], val[key], places=6)
+
+        self.assertAlmostEqual(kf["pe_ttm"], 42.5, places=2)
+        self.assertEqual(len({kf["pe_ttm"], kf["pe_static"], kf["pe_dynamic"]}), 3)
+        self.assertGreater(kf["pe_static"], kf["pe_ttm"])
+        self.assertLess(kf["pe_dynamic"], kf["pe_ttm"])
+
+        # 2. Uncurated symbol with no funda input still synthesizes valid positive & distinct PE calibers
+        pack_fallback = build_financial_pack("000999.SZ", "测试标的", 45.0)
+        kf_fb = pack_fallback["overview"]["key_facts"]
+        val_fb = pack_fallback["overview"]["valuation"]
+        for key in ("pe_ttm", "pe_static", "pe_dynamic"):
+            self.assertGreater(kf_fb[key], 0.0)
+            self.assertAlmostEqual(kf_fb[key], val_fb[key], places=6)
+        self.assertEqual(len({kf_fb["pe_ttm"], kf_fb["pe_static"], kf_fb["pe_dynamic"]}), 3)
+
+        # 3. Raw pe_static and pe_dynamic overrides from funda are honored verbatim
+        pack_ovr = build_financial_pack(
+            "300033.SZ",
+            "同花顺",
+            320.0,
+            funda={
+                "market_cap_yi": 1720.0,
+                "pe_ttm": 42.5,
+                "pe_static": 51.8,
+                "pe_dynamic": 34.6,
+            },
+        )
+        for section in (pack_ovr["overview"]["key_facts"], pack_ovr["overview"]["valuation"]):
+            self.assertAlmostEqual(section["pe_ttm"], 42.5, places=2)
+            self.assertAlmostEqual(section["pe_static"], 51.8, places=2)
+            self.assertAlmostEqual(section["pe_dynamic"], 34.6, places=2)
+
+        # 4. Partial override honors provided caliber while still synthesizing the omitted one
+        pack_partial = build_financial_pack(
+            "300033.SZ",
+            "同花顺",
+            320.0,
+            funda={"market_cap_yi": 1720.0, "pe_ttm": 42.5, "pe_static": 49.25},
+        )
+        kf_part = pack_partial["overview"]["key_facts"]
+        self.assertAlmostEqual(kf_part["pe_static"], 49.25, places=2)
+        self.assertGreater(kf_part["pe_dynamic"], 0.0)
+        self.assertNotAlmostEqual(kf_part["pe_dynamic"], kf_part["pe_ttm"], places=2)
+
+    def test_engine_symbol_overview_exposes_pe_calibers(self):
+        # Symbol with TTM only -> key_stats exposes distinct positive TTM / static / dynamic
+        ov_ths = self.engine.get_symbol_overview("300033.SZ")
+        ks_ths = ov_ths["key_stats"]
+        for key in ("pe_ttm", "pe_static", "pe_dynamic"):
+            self.assertIn(key, ks_ths)
+            self.assertGreater(ks_ths[key], 0.0)
+        self.assertAlmostEqual(ks_ths["pe_ttm"], 42.5, places=2)
+        self.assertEqual(len({ks_ths["pe_ttm"], ks_ths["pe_static"], ks_ths["pe_dynamic"]}), 3)
+
+        # Symbol with explicit raw static/dynamic overrides -> propagated cleanly into key_stats
+        ov_mt = self.engine.get_symbol_overview("600519.SH")
+        ks_mt = ov_mt["key_stats"]
+        self.assertAlmostEqual(ks_mt["pe_ttm"], 22.4, places=2)
+        self.assertAlmostEqual(ks_mt["pe_static"], 24.8, places=2)
+        self.assertAlmostEqual(ks_mt["pe_dynamic"], 19.6, places=2)
+
+        # Symbol without persisted fundamentals still exposes positive fallback PE calibers
+        ov_catl = self.engine.get_symbol_overview("300750.SZ")
+        ks_catl = ov_catl["key_stats"]
+        for key in ("pe_ttm", "pe_static", "pe_dynamic"):
+            self.assertGreater(ks_catl[key], 0.0)
+
+    def test_engine_watchlist_groups_expose_pe_calibers(self):
+        groups = self.engine.get_watchlist_groups()
+        stocks_group = next((g for g in groups if g["key"] == "STOCKS"), None)
+        self.assertIsNotNone(stocks_group)
+        stock_rows = stocks_group["items"]
+        self.assertGreater(len(stock_rows), 0)
+
+        for row in stock_rows:
+            for key in ("pe_ttm", "pe_static", "pe_dynamic"):
+                self.assertIn(key, row)
+                self.assertIsInstance(row[key], (int, float))
+
+        by_code = {row["code"]: row for row in stock_rows}
+        ths = by_code["300033.SZ"]
+        self.assertAlmostEqual(ths["pe_ttm"], 42.5, places=2)
+        self.assertAlmostEqual(ths["pe_static"], round(42.5 * 1.075, 2), places=2)
+        self.assertAlmostEqual(ths["pe_dynamic"], round(42.5 * 0.915, 2), places=2)
+        self.assertGreater(ths["pe_static"], ths["pe_ttm"])
+        self.assertGreater(ths["pe_ttm"], ths["pe_dynamic"])
+        self.assertGreater(ths["pe_dynamic"], 0.0)
+
+        mt = by_code["600519.SH"]
+        self.assertAlmostEqual(mt["pe_ttm"], 22.4, places=2)
+        self.assertAlmostEqual(mt["pe_static"], 24.8, places=2)
+        self.assertAlmostEqual(mt["pe_dynamic"], 19.6, places=2)
+
+
+class TestIndexHTMLStructuralRegressions(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from html.parser import HTMLParser
+
+        index_path = Path(__file__).resolve().parents[1] / "quant_terminal" / "static" / "index.html"
+        cls.html_text = index_path.read_text(encoding="utf-8")
+
+        void_tags = {
+            "area", "base", "br", "col", "embed", "hr", "img",
+            "input", "link", "meta", "param", "source", "track", "wbr",
+        }
+
+        class _DOMCollector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self._stack: list[tuple[str, str | None]] = []
+                self.nodes: list[dict] = []
+                self.by_id: dict[str, dict] = {}
+
+            def _record(self, tag: str, attrs: list[tuple[str, str | None]]) -> dict:
+                attr_map = {k: (v or "") for k, v in attrs}
+                ancestor_ids = [el_id for _, el_id in self._stack if el_id]
+                node = {
+                    "tag": tag.lower(),
+                    "attrs": attr_map,
+                    "classes": set(attr_map.get("class", "").split()),
+                    "ancestor_ids": ancestor_ids,
+                }
+                self.nodes.append(node)
+                el_id = attr_map.get("id")
+                if el_id:
+                    self.by_id[el_id] = node
+                return node
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
+                node = self._record(tag, attrs)
+                t = tag.lower()
+                if t not in void_tags:
+                    self._stack.append((t, node["attrs"].get("id") or None))
+
+            def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]):
+                self._record(tag, attrs)
+
+            def handle_endtag(self, tag: str):
+                t = tag.lower()
+                for idx in range(len(self._stack) - 1, -1, -1):
+                    if self._stack[idx][0] == t:
+                        del self._stack[idx:]
+                        break
+
+        parser = _DOMCollector()
+        parser.feed(cls.html_text)
+        cls.nodes = parser.nodes
+        cls.by_id = parser.by_id
+
+    def test_dock_toggle_buttons_live_in_fixed_rails(self):
+        self.assertIn("sc-draw-rail", self.by_id)
+        self.assertIn("right-rail", self.by_id)
+
+        # Far-left rail hosts left & bottom dock toggle buttons
+        for btn_id, expected_dock in (
+            ("btn-toggle-left-dock", "left"),
+            ("btn-toggle-bottom-dock", "bottom"),
+        ):
+            self.assertIn(btn_id, self.by_id, msg=f"Missing #{btn_id} in index.html")
+            node = self.by_id[btn_id]
+            self.assertIn(
+                "sc-draw-rail",
+                node["ancestor_ids"],
+                msg=f"#{btn_id} must live inside #sc-draw-rail (found ancestors: {node['ancestor_ids']})",
+            )
+            self.assertEqual(node["attrs"].get("data-dock-toggle"), expected_dock)
+
+        # Far-right rail hosts right dock toggle button
+        self.assertIn("btn-toggle-right-dock", self.by_id)
+        right_btn = self.by_id["btn-toggle-right-dock"]
+        self.assertIn(
+            "right-rail",
+            right_btn["ancestor_ids"],
+            msg=f"#btn-toggle-right-dock must live inside #right-rail (found ancestors: {right_btn['ancestor_ids']})",
+        )
+        self.assertEqual(right_btn["attrs"].get("data-dock-toggle"), "right")
+
+    def test_legacy_floating_dock_buttons_removed(self):
+        for legacy_token in ("dock-expand-left", "dock-expand-right", "dock-rect-collapse"):
+            self.assertNotIn(
+                legacy_token,
+                self.html_text,
+                msg=f"Legacy floating dock button token '{legacy_token}' must be removed from index.html",
+            )
+            self.assertNotIn(legacy_token, self.by_id)
+            for node in self.nodes:
+                self.assertNotIn(legacy_token, node["classes"])
+
+    def test_pe_popover_and_anomalies_entrypoints_present(self):
+        # Global PE multi-caliber hover popover container
+        self.assertIn("qt-pe-popover", self.by_id)
+
+        # App menu entry for standalone anomalies monitor tab
+        menu_items = [n for n in self.nodes if n["attrs"].get("data-menu") == "open_anomalies"]
+        self.assertEqual(len(menu_items), 1)
+        self.assertIn("app-menu-pop", menu_items[0]["ancestor_ids"])
+
+        # Right-rail hub shortcut for standalone anomalies monitor tab
+        rail_shortcuts = [n for n in self.nodes if n["attrs"].get("data-hub") == "anomalies"]
+        self.assertEqual(len(rail_shortcuts), 1)
+        self.assertIn("right-rail", rail_shortcuts[0]["ancestor_ids"])
+
+
 if __name__ == "__main__":
     unittest.main()

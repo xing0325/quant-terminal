@@ -958,3 +958,56 @@ class THSClient:
                 )
         items.sort(key=lambda x: x["ctime"], reverse=True)
         return items
+
+    # ---- Dimension 5: iFinD Concept Indices (885/886xxx.TI) & Northbound/Southbound Connect ----
+    def fetch_concept_indices(self, keyword: str = "", limit: int = 80) -> list[dict[str, Any]]:
+        """Pull 同花顺封装概念指数 (885xxx.TI / 886xxx.TI, e.g. 6G概念) via zero-quota THS_WCQuery."""
+        if not self.is_logged_in:
+            return []
+        q = f"同花顺概念指数 {keyword} 涨跌幅 换手率 成交额".strip() if keyword else "同花顺概念指数 涨跌幅 换手率 成交额"
+        tbl = self.fetch_wc_table(q, "zhishu")
+        if not tbl:
+            return []
+        codes = tbl.get("指数代码") or tbl.get("股票代码") or []
+        names = tbl.get("指数简称") or tbl.get("股票简称") or []
+        px_k = next((k for k in tbl if ("最新价" in k or "收盘价" in k) and "排名" not in k), "")
+        pct_k = next((k for k in tbl if "涨跌幅" in k and "排名" not in k), "")
+        tr_k = next((k for k in tbl if "换手率" in k and "排名" not in k), "")
+        amt_k = next((k for k in tbl if "成交额" in k and "排名" not in k), "")
+        prices = tbl.get(px_k, []) if px_k else []
+        pcts = tbl.get(pct_k, []) if pct_k else []
+        trs = tbl.get(tr_k, []) if tr_k else []
+        amts = tbl.get(amt_k, []) if amt_k else []
+        out: list[dict[str, Any]] = []
+        for i in range(min(len(codes), len(names), limit)):
+            c = str(codes[i] or "").strip()
+            nm = str(names[i] or "").strip()
+            if not c or not nm:
+                continue
+            out.append({
+                "code": c,
+                "name": nm,
+                "last": round(_f(prices[i] if i < len(prices) else None, 0.0), 2),
+                "pct": round(_f(pcts[i] if i < len(pcts) else None, 0.0), 2),
+                "turnover": round(_f(trs[i] if i < len(trs) else None, 0.0), 2),
+                "amt": round(_f(amts[i] if i < len(amts) else None, 0.0), 0),
+                "source": "ifind_live",
+            })
+        return out
+
+    def fetch_connect_flows(self) -> dict[str, Any]:
+        """Query Stock Connect (北向/南向) via THS_WCQuery when Live iFinD is connected.
+
+        Note: Since 2024-08-19, SSE/SZSE ceased intraday real-time northbound net-buy disclosure;
+        only post-close northbound turnover & intraday southbound flows are published by exchanges.
+        """
+        if not self.is_logged_in:
+            return {"available": False, "source": "offline"}
+        south_tbl = self.fetch_wc_table("港股通 南向资金 净买入 成交额", "zhishu")
+        north_tbl = self.fetch_wc_table("沪股通 深股通 北向资金 成交额", "zhishu")
+        return {
+            "available": bool(south_tbl or north_tbl),
+            "source": "ifind_live",
+            "south_raw": south_tbl,
+            "north_raw": north_tbl,
+        }

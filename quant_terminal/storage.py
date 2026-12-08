@@ -176,7 +176,8 @@ class TickStore:
                     note TEXT NOT NULL DEFAULT '',
                     fire_count INTEGER NOT NULL DEFAULT 0,
                     last_fired_at REAL,
-                    created_at REAL NOT NULL
+                    created_at REAL NOT NULL,
+                    spec_json TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS gpt_oauth_accounts (
@@ -203,6 +204,9 @@ class TickStore:
                 );
                 """
             )
+            ca_cols = {r[1] for r in conn.execute("PRAGMA table_info(custom_alerts)").fetchall()}
+            if "spec_json" not in ca_cols:
+                conn.execute("ALTER TABLE custom_alerts ADD COLUMN spec_json TEXT NOT NULL DEFAULT ''")
         self._ensure_default_watchlist()
         self._ensure_default_portfolio()
 
@@ -334,6 +338,51 @@ class TickStore:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM portfolio_positions WHERE code = ?", (code,))
             return cur.rowcount > 0
+
+    def sync_portfolio_positions(
+        self,
+        items: list[dict[str, Any]],
+        mode: str = "merge",
+    ) -> dict[str, int]:
+        """Atomically merge or replace portfolio positions (used by OCR screenshot import)."""
+        now = time.time()
+        inserted = 0
+        updated = 0
+        removed = 0
+        with self._lock, self._connect() as conn:
+            existing = {
+                r[0]: (float(r[1]), float(r[2]))
+                for r in conn.execute("SELECT code, shares, avg_cost FROM portfolio_positions").fetchall()
+            }
+            incoming_codes: set[str] = set()
+            for it in items:
+                code = str(it.get("code") or "").strip().upper()
+                if not code:
+                    continue
+                shares = float(it.get("shares") or 0.0)
+                if shares <= 0:
+                    continue
+                avg_cost = float(it.get("avg_cost") or 0.0)
+                name = str(it.get("name") or code).strip()
+                note = str(it.get("note") or "").strip()
+                incoming_codes.add(code)
+                if code in existing:
+                    updated += 1
+                else:
+                    inserted += 1
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO portfolio_positions (code, name, shares, avg_cost, note, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (code, name, shares, avg_cost, note, now),
+                )
+            if mode == "replace":
+                for old_code in existing:
+                    if old_code not in incoming_codes:
+                        conn.execute("DELETE FROM portfolio_positions WHERE code = ?", (old_code,))
+                        removed += 1
+        return {"inserted": inserted, "updated": updated, "removed": removed}
 
     # ---- Financial Packs & Hub Cache ----
     def save_financial_pack(self, code: str, trade_date: str, payload: dict[str, Any]) -> None:
@@ -778,13 +827,16 @@ class TickStore:
             rows = conn.execute(
                 """
                 SELECT id, code, name, left_json, op, right_json, period, mode,
-                       enabled, note, fire_count, last_fired_at, created_at
+                       enabled, note, fire_count, last_fired_at, created_at, spec_json
                 FROM custom_alerts
                 ORDER BY id ASC
                 """
             ).fetchall()
-        return [
-            {
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            spec_raw = r[13] if len(r) > 13 else ""
+            spec = json.loads(spec_raw) if spec_raw else None
+            item: dict[str, Any] = {
                 "id": int(r[0]),
                 "code": r[1],
                 "name": r[2],
@@ -799,28 +851,35 @@ class TickStore:
                 "last_fired_at": r[11],
                 "created_at": float(r[12] or 0.0),
             }
-            for r in rows
-        ]
+            if isinstance(spec, dict) and spec:
+                item["spec"] = spec
+                item["rule_type"] = "blocks"
+            else:
+                item["rule_type"] = "simple"
+            out.append(item)
+        return out
 
     def upsert_custom_alert(self, rule: dict[str, Any]) -> dict[str, Any]:
         now = time.time()
         rid = rule.get("id")
-        left_s = json.dumps(rule["left"], ensure_ascii=False, separators=(",", ":"))
-        right_s = json.dumps(rule["right"], ensure_ascii=False, separators=(",", ":"))
+        left_s = json.dumps(rule.get("left") or {"src": "price"}, ensure_ascii=False, separators=(",", ":"))
+        right_s = json.dumps(rule.get("right") or {"src": "value", "value": 0}, ensure_ascii=False, separators=(",", ":"))
+        spec_obj = rule.get("spec")
+        spec_s = json.dumps(spec_obj, ensure_ascii=False, separators=(",", ":")) if isinstance(spec_obj, dict) and spec_obj else ""
         with self._lock, self._connect() as conn:
             if rid:
                 conn.execute(
                     """
                     UPDATE custom_alerts
                     SET code=?, name=?, left_json=?, op=?, right_json=?, period=?,
-                        mode=?, enabled=?, note=?, fire_count=?, last_fired_at=?
+                        mode=?, enabled=?, note=?, fire_count=?, last_fired_at=?, spec_json=?
                     WHERE id=?
                     """,
                     (
                         rule["code"],
                         rule["name"],
                         left_s,
-                        rule["op"],
+                        rule.get("op") or "gt",
                         right_s,
                         rule.get("period", "D"),
                         rule.get("mode", "once"),
@@ -828,6 +887,7 @@ class TickStore:
                         rule.get("note", ""),
                         int(rule.get("fire_count", 0)),
                         rule.get("last_fired_at"),
+                        spec_s,
                         int(rid),
                     ),
                 )
@@ -836,14 +896,14 @@ class TickStore:
                 cur = conn.execute(
                     """
                     INSERT INTO custom_alerts
-                        (code, name, left_json, op, right_json, period, mode, enabled, note, fire_count, last_fired_at, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (code, name, left_json, op, right_json, period, mode, enabled, note, fire_count, last_fired_at, created_at, spec_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         rule["code"],
                         rule["name"],
                         left_s,
-                        rule["op"],
+                        rule.get("op") or "gt",
                         right_s,
                         rule.get("period", "D"),
                         rule.get("mode", "once"),
@@ -852,12 +912,17 @@ class TickStore:
                         int(rule.get("fire_count", 0)),
                         rule.get("last_fired_at"),
                         float(rule.get("created_at") or now),
+                        spec_s,
                     ),
                 )
                 out_id = int(cur.lastrowid)
         out = dict(rule)
         out["id"] = out_id
         out.setdefault("created_at", now)
+        if spec_obj:
+            out["rule_type"] = "blocks"
+        else:
+            out.setdefault("rule_type", "simple")
         return out
 
     def delete_custom_alert(self, rule_id: int) -> bool:

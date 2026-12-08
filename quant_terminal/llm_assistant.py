@@ -125,6 +125,150 @@ class LLMAssistant:
             raise RuntimeError(pool_err)
         return None
 
+    def dispatch_vision(
+        self,
+        instructions: str,
+        prompt: str,
+        image_data_url: str,
+        engine_pref: str = "auto",
+        max_tokens: int = 1200,
+    ) -> dict[str, Any] | None:
+        """Route multimodal image understanding through ChatGPT OAuth Pool or Gemini/OpenAI Vision API."""
+        pref = str(engine_pref or "auto").strip().lower()
+        if pref == "local_ocr":
+            return None
+
+        p_mode = self.oauth_pool.settings.get("provider_mode", "auto") if self.oauth_pool else "openai_api"
+        use_pool = pref == "gpt_pool" or (pref == "auto" and p_mode in ("auto", "chatgpt_pool"))
+        use_api = pref == "api_vision" or (pref == "auto" and p_mode in ("auto", "openai_api"))
+
+        errors: list[str] = []
+
+        if use_pool and self.oauth_pool and self.oauth_pool.has_available_accounts():
+            try:
+                res = self.oauth_pool.generate_with_pool(
+                    instructions=instructions,
+                    prompt=prompt,
+                    image_data_url=image_data_url,
+                )
+                acct = res.get("account") or {}
+                badge = f"{res['model']} · GPT号池[{acct.get('label', 'GPT')} · 余{acct.get('remaining_5h_pct', 100):.0f}%]"
+                return {
+                    "source": "chatgpt_oauth",
+                    "model": res["model"],
+                    "model_badge": badge,
+                    "account": acct,
+                    "content": res["content"],
+                }
+            except Exception as ex:
+                errors.append(f"GPT号池失败: {ex}")
+                if pref == "gpt_pool":
+                    raise RuntimeError(errors[-1])
+        elif pref == "gpt_pool":
+            raise RuntimeError("GPT 共享号池尚未登录可用账号，请点击「✨ GPT 号池」添加账号")
+
+        if use_api and self.config.enabled:
+            try:
+                content = self._call_vision_api(instructions, prompt, image_data_url, max_tokens=max_tokens)
+                is_gem = "generativelanguage.googleapis.com" in self.config.base_url.lower() or "gemini" in self.config.model.lower()
+                tag = "Gemini 多模态API" if is_gem else "多模态 API"
+                return {
+                    "source": "vision_api",
+                    "model": self.config.model,
+                    "model_badge": f"{self.config.model} · {tag}",
+                    "content": content,
+                }
+            except Exception as ex:
+                errors.append(f"多模态API失败: {ex}")
+                if pref == "api_vision":
+                    raise RuntimeError(errors[-1])
+        elif pref == "api_vision":
+            raise RuntimeError("尚未配置多模态 API Key（支持 Gemini / OpenAI / Qwen-VL），请点击「✨ GPT 号池 → 备用 API Key」填写")
+
+        if errors:
+            raise RuntimeError(" ; ".join(errors))
+        return None
+
+    def _call_vision_api(
+        self,
+        instructions: str,
+        prompt: str,
+        image_data_url: str,
+        max_tokens: int = 1200,
+    ) -> str:
+        """Call either native Google Gemini generateContent or OpenAI-compatible multimodal chat/completions."""
+        base = self.config.base_url.rstrip("/")
+        # Detect native Gemini REST endpoint (non-OpenAI-compat)
+        if "generativelanguage.googleapis.com" in base.lower() and "/openai" not in base.lower():
+            mime = "image/png"
+            b64_data = image_data_url
+            if image_data_url.startswith("data:"):
+                hdr, _, b64_data = image_data_url.partition(",")
+                if ";" in hdr:
+                    mime = hdr[5:].split(";", 1)[0] or "image/png"
+            model_name = self.config.model or "gemini-2.5-flash"
+            if ":generateContent" in base:
+                url = base
+            else:
+                ver_base = base if "/v1" in base else f"{base}/v1beta"
+                url = f"{ver_base}/models/{model_name}:generateContent?key={self.config.api_key}"
+            payload = {
+                "system_instruction": {"parts": [{"text": instructions}]},
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt},
+                            {"inline_data": {"mime_type": mime, "data": b64_data}},
+                        ],
+                    }
+                ],
+                "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens},
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            parts = (((body.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            text = "".join(str(p.get("text") or "") for p in parts).strip()
+            if not text:
+                raise RuntimeError("Gemini 返回空内容")
+            return text
+
+        # Standard OpenAI-compatible multimodal endpoint (OpenAI / Gemini v1beta/openai / Qwen-VL / OpenRouter)
+        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        payload = {
+            "model": self.config.model,
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+            "messages": [
+                {"role": "system", "content": instructions},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                    ],
+                },
+            ],
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.config.api_key}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        return str(body["choices"][0]["message"]["content"]).strip()
+
     def analyze_symbol(self, context: dict[str, Any], question: str = "") -> dict[str, Any]:
         """Generate a concise 4-dimension brief for a symbol using OAuth Pool, external LLM, or local fallback."""
         t0 = time.perf_counter()

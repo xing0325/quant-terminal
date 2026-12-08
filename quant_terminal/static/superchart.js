@@ -300,6 +300,8 @@
         close: Number(b.close),
         volume: Number(b.volume || 0),
         amount: Number(b.amount || 0),
+        turnover_ratio: Number(b.turnover_ratio || 0),
+        change_pct: b.change_pct != null ? Number(b.change_pct) : null,
       }));
       const symbolChanged = payload.code && payload.code !== this.code;
       this.code = payload.code || this.code;
@@ -397,6 +399,89 @@
       this.render();
     }
 
+    zoomByFactor(factor = 0.82) {
+      const n = this.rawCandles.length;
+      if (!n) return;
+      this._stopMotionLoops();
+      const span = Math.max(12, this.viewEnd - this.viewStart);
+      const newSpan = Math.max(12, Math.min(Math.max(80, n + 25), span * factor));
+      // Anchor on hovered bar if crosshair is active, otherwise keep right edge pinned
+      if (this.hoverIdx != null && this.hoverIdx >= 0 && this.hoverIdx < n) {
+        const ratio = Math.max(0.1, Math.min(0.95, (this.hoverIdx - this.viewStart) / span));
+        this.viewStart = this.hoverIdx - ratio * newSpan;
+        this.viewEnd = this.viewStart + newSpan;
+        const g = this._layoutGeometry();
+        const st = this._visibleStats();
+        this.hoverX = this._idxToX(this.hoverIdx, g.plotW);
+        this.hoverY = this._priceToY(this.rawCandles[this.hoverIdx].close, st, g);
+      } else {
+        const rightEdge = Math.min(n + 5, this.viewEnd);
+        this.viewEnd = rightEdge;
+        this.viewStart = rightEdge - newSpan;
+      }
+      this.render();
+    }
+
+    stepCrosshair(delta = -1) {
+      const n = this.rawCandles.length;
+      if (!n) return;
+      this._stopMotionLoops();
+      const span = Math.max(12, this.viewEnd - this.viewStart);
+      let nextIdx;
+      if (this.hoverIdx == null) {
+        nextIdx = delta < 0 ? Math.min(n - 1, Math.floor(this.viewEnd) - 1) : Math.max(0, Math.ceil(this.viewStart));
+        nextIdx = Math.max(0, Math.min(n - 1, nextIdx));
+      } else {
+        nextIdx = Math.max(0, Math.min(n - 1, this.hoverIdx + delta));
+      }
+      // Keep stepped candle cleanly inside viewport
+      const pad = Math.min(5, Math.max(2, Math.floor(span * 0.08)));
+      if (nextIdx < this.viewStart + pad) {
+        this.viewStart = Math.max(-2, nextIdx - pad);
+        this.viewEnd = this.viewStart + span;
+      } else if (nextIdx > this.viewEnd - pad) {
+        this.viewEnd = Math.min(n + 5, nextIdx + pad);
+        this.viewStart = this.viewEnd - span;
+      }
+      this.hoverIdx = nextIdx;
+      const g = this._layoutGeometry();
+      const st = this._visibleStats();
+      this.hoverX = this._idxToX(nextIdx, g.plotW);
+      this.hoverY = this._priceToY(this.rawCandles[nextIdx].close, st, g);
+      this._updateLegend(nextIdx);
+      this.render();
+    }
+
+    jumpCrosshair(edge = "end") {
+      const n = this.rawCandles.length;
+      if (!n) return;
+      this._stopMotionLoops();
+      const span = Math.max(12, this.viewEnd - this.viewStart);
+      if (edge === "start") {
+        this.viewStart = 0;
+        this.viewEnd = Math.min(n + 5, span);
+        this.hoverIdx = 0;
+      } else {
+        this.viewEnd = n + 4;
+        this.viewStart = Math.max(0, this.viewEnd - span);
+        this.hoverIdx = n - 1;
+      }
+      const g = this._layoutGeometry();
+      const st = this._visibleStats();
+      this.hoverX = this._idxToX(this.hoverIdx, g.plotW);
+      this.hoverY = this._priceToY(this.rawCandles[this.hoverIdx].close, st, g);
+      this._updateLegend(this.hoverIdx);
+      this.render();
+    }
+
+    clearCrosshair() {
+      this.hoverIdx = null;
+      this.hoverX = null;
+      this.hoverY = null;
+      this._updateLegend(this.rawCandles.length - 1);
+      this.render();
+    }
+
     setRangePreset(preset) {
       const n = this.rawCandles.length;
       if (!n) return;
@@ -430,6 +515,41 @@
       this.selectedSegment = null;
       this.hideSegmentCard();
       this.render();
+    }
+
+    getCurrentCutTime() {
+      if (this.cutIndex == null || !this.fullCandles.length) return "";
+      const b = this.fullCandles[Math.min(this.fullCandles.length - 1, Math.max(0, this.cutIndex))];
+      return String(b?.raw_time || b?.time || "");
+    }
+
+    setBarReplayCutIndex(idx) {
+      if (!this.fullCandles.length) return false;
+      const clamped = Math.max(0, Math.min(this.fullCandles.length - 1, Number(idx || 0)));
+      this.cutIndex = clamped;
+      this.rawCandles = this.fullCandles.slice(0, clamped + 1);
+      this._recomputeIndicators();
+      const span = Math.max(20, Math.min(this.rawCandles.length, Math.round(this.viewEnd - this.viewStart) || 90));
+      this.viewEnd = this.rawCandles.length;
+      this.viewStart = Math.max(0, this.viewEnd - span);
+      this.render();
+      this._updateLegend(this.rawCandles.length - 1);
+      return true;
+    }
+
+    setBarReplayCutoffTime(cutoffTime) {
+      if (!this.fullCandles.length || !cutoffTime) return false;
+      const target = String(cutoffTime).trim();
+      const isDateOnly = target.length <= 10;
+      let matchIdx = -1;
+      for (let i = 0; i < this.fullCandles.length; i++) {
+        const raw = String(this.fullCandles[i].raw_time || this.fullCandles[i].time || "");
+        const cmp = isDateOnly ? raw.slice(0, 10) : raw.length <= 10 ? `${raw} 15:00` : raw.slice(0, target.length);
+        if (cmp <= target) matchIdx = i;
+        else break;
+      }
+      if (matchIdx < 0) matchIdx = Math.min(this.fullCandles.length - 1, Math.max(0, Math.floor(this.fullCandles.length * 0.5)));
+      return this.setBarReplayCutIndex(matchIdx);
     }
 
     stepBarReplay() {
@@ -1178,9 +1298,24 @@
       }
       const i = Math.max(0, Math.min(n - 1, idx != null ? idx : n - 1));
       const b = this.rawCandles[i];
-      const prev = i > 0 ? this.rawCandles[i - 1].close : b.open;
+      const prevBar = i > 0 ? this.rawCandles[i - 1] : null;
+      const prev = prevBar ? prevBar.close : b.open;
       const chg = b.close - prev;
       const pct = prev > 0 ? (chg / prev) * 100 : 0;
+
+      if (this.opts.onHoverBar && !this.compact) {
+        this.opts.onHoverBar({
+          bar: b,
+          prevBar,
+          idx: i,
+          candles: this.rawCandles,
+          calc: this.calc,
+          code: this.code,
+          name: this.name,
+          timeframe: this.timeframe,
+          quote: this.quote,
+        });
+      }
       const sk = this.getSkin();
       const cls = chg >= 0 ? "up" : "dn";
       const textCol = sk.lightMode ? "#0f172a" : "#ffffff";

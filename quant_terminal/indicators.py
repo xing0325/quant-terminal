@@ -425,6 +425,8 @@ def compute_series_indicators(
             "volume": v,
             "amount": amt,
             "raw_time": b["time"],
+            "turnover_ratio": float(b.get("turnover_ratio", 0.0)),
+            "change_pct": float(b.get("change_pct", 0.0)),
         })
 
         v_avg5 = sum(vols[max(0, i - 5):i]) / max(1, min(5, i)) if i > 0 else v

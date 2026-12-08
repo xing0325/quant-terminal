@@ -31,10 +31,162 @@
     heatmap_etf: "热图 · ETF",
     calendar: "日历",
     news: "新闻流",
-    portfolio: "投资组合",
+    anomalies: "个股异动",
+    portfolio: "当前持仓",
+    alert_studio: "报警积木",
     yield_curve: "收益率曲线",
     market: "市场总览",
+    view_editor: "视图编辑",
+    settings: "系统设置",
   };
+
+  const VIEW_MODULES_CATALOG = [
+    { key: "chart_kline", label: "K线主图", shortLabel: "K线", icon: "📈", color: "#2962ff", category: "chart", tag: "主画布", isChart: true, defaultTf: "D", desc: "专业交互式K线主图，支持均线/布林/画线/AI框选与多图同步回放" },
+    { key: "chart_intraday", label: "分时走势图", shortLabel: "分时", icon: "⚡", color: "#06b6d4", category: "chart", tag: "回放推荐", isChart: true, defaultTf: "1m", desc: "1分钟分时走势与均价线，适合与日线并排做逐笔同频回放" },
+    { key: "chart_mtf", label: "分钟周期K线", shortLabel: "15分", icon: "🔀", color: "#8b5cf6", category: "chart", tag: "多周期", isChart: true, defaultTf: "15m", desc: "15分/30分/60分短周期K线，多周期共振复盘" },
+    { key: "sector_heatmap", label: "板块热力图", shortLabel: "热力", icon: "🧭", color: "#10b981", category: "chart", tag: "全市场", isChart: false, desc: "实时全市场行业板块涨跌热力树图" },
+    { key: "watchlist", label: "自选股列表", shortLabel: "自选", icon: "⭐", color: "#f59e0b", category: "market", tag: "侧边/画布", isChart: false, desc: "支持多维筛选、可定制表头列与排序的自选股监控表" },
+    { key: "orderbook", label: "东财十档盘口", shortLabel: "盘口", icon: "📊", color: "#ef4444", category: "market", tag: "L2十档", isChart: false, desc: "东方财富风格五/十档买卖盘、委比、内外盘与实时指标" },
+    { key: "tape", label: "实时逐笔成交", shortLabel: "逐笔", icon: "⚡", color: "#f97316", category: "market", tag: "分笔明细", isChart: false, desc: "高频逐笔成交流水与大单方向高亮" },
+    { key: "ticker_strip", label: "大盘指数快讯条", shortLabel: "指数", icon: "📡", color: "#3b82f6", category: "market", tag: "顶部推荐", isChart: false, desc: "上证/深证/创业板/科创50/沪深300指数行情与涨跌家数情绪" },
+    { key: "replay_console", label: "多视图回放控制台", shortLabel: "回放", icon: "⏪", color: "#2962ff", category: "replay", tag: "底部推荐", isChart: false, desc: "逐笔与K线剪断回放控制、进度条拖动、视图切换与多屏联动回放" },
+    { key: "anomalies", label: "异动与警报雷达", shortLabel: "异动", icon: "🚨", color: "#ec4899", category: "replay", tag: "大单/异动", isChart: false, desc: "实时捕获盘中大买单、大卖单、快速拉升与自定义警报触发" },
+    { key: "news", label: "公告与实时快讯", shortLabel: "快讯", icon: "📰", color: "#14b8a6", category: "replay", tag: "实时资讯", isChart: false, desc: "公司官方公告与市场催化快讯流" },
+    { key: "breadth", label: "市场情绪与涨跌", shortLabel: "情绪", icon: "🌡️", color: "#eab308", category: "replay", tag: "涨跌分布", isChart: false, desc: "全市场涨跌家数、涨停跌停统计与领涨行业排行" },
+    { key: "ai_chat", label: "AI 投研助手", shortLabel: "AI", icon: "✨", color: "#a855f7", category: "research", tag: "段落复盘", isChart: false, desc: "K线段落框选AI问诊与四维投研对话" },
+    { key: "full_details", label: "个股F10详情", shortLabel: "F10", icon: "📑", color: "#6366f1", category: "research", tag: "基本面", isChart: false, desc: "财务摘要、估值指标、季节性与机构评级面板" },
+    { key: "memo", label: "交易计划与笔记", shortLabel: "笔记", icon: "📝", color: "#64748b", category: "research", tag: "计划备忘", isChart: false, desc: "个股目标止盈价、防守价位线与复盘笔记" },
+  ];
+
+  const BUILTIN_CUSTOM_VIEWS = [
+    {
+      id: "cv_default",
+      name: "标准三栏看盘",
+      shortName: "标准看盘",
+      desc: "左侧自选 + 右侧极简盘口资金 + 底部回放控制台 + 主图单屏",
+      builtin: true,
+      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      center: { grid: "1x1", panes: [{ id: "p0", module: "chart_kline", code: "FOLLOW", tf: "D" }] },
+    },
+    {
+      id: "cv_replay_dual",
+      name: "双图同频回放 (日线+分时)",
+      shortName: "双图回放",
+      desc: "主画布左右并排日线K线与1分钟分时图，同步响应回放时钟与K线剪断",
+      builtin: true,
+      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      center: {
+        grid: "1x2",
+        panes: [
+          { id: "p0", module: "chart_kline", code: "FOLLOW", tf: "D" },
+          { id: "p1", module: "chart_intraday", code: "FOLLOW", tf: "1m" },
+        ],
+      },
+    },
+    {
+      id: "cv_replay_quad",
+      name: "2×2 多标的联播回放",
+      shortName: "2×2联播",
+      desc: "四图同步回放：主标的分时 + 主标的日线 + 沪深300分时 + 贵州茅台分时",
+      builtin: true,
+      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      center: {
+        grid: "2x2",
+        panes: [
+          { id: "p0", module: "chart_intraday", code: "FOLLOW", tf: "1m" },
+          { id: "p1", module: "chart_kline", code: "FOLLOW", tf: "D" },
+          { id: "p2", module: "chart_intraday", code: "000300.SH", tf: "1m" },
+          { id: "p3", module: "chart_intraday", code: "600519.SH", tf: "1m" },
+        ],
+      },
+    },
+    {
+      id: "cv_short_tape",
+      name: "短线盘口复盘 (主图+逐笔+异动)",
+      shortName: "盘口复盘",
+      desc: "1+2 网格主图分时搭配实时逐笔成交与异动雷达，专为盯盘复盘设计",
+      builtin: true,
+      docks: { top: [], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] },
+      center: {
+        grid: "1plus2",
+        panes: [
+          { id: "p0", module: "chart_intraday", code: "FOLLOW", tf: "1m" },
+          { id: "p1", module: "tape", code: "FOLLOW", tf: "1m" },
+          { id: "p2", module: "anomalies", code: "FOLLOW", tf: "1m" },
+        ],
+      },
+    },
+  ];
+
+  function loadStoredCustomViews() {
+    try {
+      const arr = JSON.parse(localStorage.getItem("qt_custom_views_v1") || "[]");
+      return Array.isArray(arr) ? arr.filter((v) => v && v.id && v.center && v.docks) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveStoredCustomViews(list) {
+    try {
+      localStorage.setItem("qt_custom_views_v1", JSON.stringify(list || []));
+    } catch (_) {}
+  }
+
+  const SHORTLIST_CATALOG = [
+    { key: "date", label: "日期 / 时间", desc: "K线时间戳与星期" },
+    { key: "open", label: "开盘价", desc: "本周期开盘价（相对前收着色）" },
+    { key: "high", label: "最高价", desc: "本周期最高价" },
+    { key: "low", label: "最低价", desc: "本周期最低价" },
+    { key: "close", label: "收盘价", desc: "本周期收盘价/最新价" },
+    { key: "change", label: "涨跌额", desc: "较前一根收盘价的涨跌点数" },
+    { key: "change_pct", label: "涨跌幅 (%)", desc: "较前一根收盘价的涨跌百分比" },
+    { key: "volume", label: "成交量", desc: "成交手数（万手/亿手）" },
+    { key: "amount", label: "成交额", desc: "成交金额（万元/亿元）" },
+    { key: "amplitude", label: "振幅 (%)", desc: "(最高 - 最低) / 前收" },
+    { key: "turnover", label: "换手率 (%)", desc: "成交量占自由流通股比例" },
+    { key: "vwap", label: "均价 (VWAP)", desc: "成交额 / 成交量估算均价" },
+    { key: "body_pct", label: "实体涨幅 (%)", desc: "(收盘 - 开盘) / 开盘" },
+    { key: "open_pct", label: "开盘涨幅 (%)", desc: "(开盘 - 前收) / 前收" },
+    { key: "vol_ratio", label: "量比 (5日)", desc: "当前量对比近5根K线均量" },
+    { key: "ma5", label: "MA5 均线", desc: "5周期移动平均价" },
+    { key: "ma10", label: "MA10 均线", desc: "10周期移动平均价" },
+    { key: "ma20", label: "MA20 均线", desc: "20周期移动平均价" },
+    { key: "boll", label: "BOLL 中轨", desc: "布林带20周期中轨参考价" },
+  ];
+
+  const DEFAULT_SHORTLIST_FIELDS = [
+    "date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "change",
+    "change_pct",
+    "volume",
+    "amount",
+    "amplitude",
+    "turnover",
+  ];
+
+  const WATCHLIST_COLUMNS_CATALOG = [
+    { key: "latest", label: "最新价", desc: "实时成交价/收盘价", minW: 48 },
+    { key: "change", label: "涨跌", desc: "较昨收涨跌额", minW: 42 },
+    { key: "change_pct", label: "涨跌%", desc: "当日涨跌幅百分比", minW: 48 },
+    { key: "industry", label: "板块", desc: "所属一级行业/市场板块", minW: 54 },
+    { key: "turnover_ratio", label: "换手%", desc: "当日换手率百分比", minW: 46 },
+    { key: "vol_ratio", label: "量比", desc: "实时量比（对比5日均量）", minW: 40 },
+    { key: "amount", label: "成交额", desc: "当日累计成交金额", minW: 52 },
+    { key: "amplitude_pct", label: "振幅%", desc: "当日最高最低振幅", minW: 46 },
+    { key: "market_cap_yi", label: "总市值", desc: "总市值（亿元）", minW: 54 },
+    { key: "pe_ttm", label: "PE(动)", desc: "滚动市盈率 PE-TTM", minW: 46 },
+    { key: "pb_mrq", label: "PB", desc: "市净率 PB-MRQ", minW: 38 },
+    { key: "roe_ttm", label: "ROE%", desc: "净资产收益率", minW: 46 },
+  ];
+
+  const DEFAULT_WATCHLIST_COLUMNS = ["latest", "change", "change_pct"];
+
+  const TF_CYCLE_ORDER = ["1m", "5m", "15m", "30m", "60m", "D", "W", "M"];
 
   const SOUND_PACKS = [
     { id: "glass", name: "晶莹玻璃 Glass", notify: "/static/sounds/glass_notify.mp3", warn: "/static/sounds/glass_warn.mp3" },
@@ -63,8 +215,13 @@
   const state = {
     selectedCode: savedPrefs.selectedCode || "300033.SZ",
     selectedName: "同花顺",
+    themeMode: savedPrefs.themeMode || "dark", // dark | light
+    lastDarkSkinId:
+      savedPrefs.lastDarkSkinId ||
+      (savedPrefs.skinId && savedPrefs.skinId !== "paper_light" ? savedPrefs.skinId : "tv_obsidian"),
+    density: savedPrefs.density || "standard", // standard | compact
     polarity: savedPrefs.polarity || "cn", // cn (红涨绿跌) | intl (绿涨红跌)
-    skinId: savedPrefs.skinId || "tv_obsidian",
+    skinId: savedPrefs.skinId || (savedPrefs.themeMode === "light" ? "paper_light" : "tv_obsidian"),
     chartType: savedPrefs.chartType || "candles",
     indicators: Object.assign(
       { ma5: true, ma10: true, ma20: true, ma60: false, boll: true, vol: true, macd: false, rsi: false },
@@ -74,20 +231,81 @@
     compareCache: null,
     scaleMode: "normal", // normal | pct | log
 
+    // Layout & Orderbook Preferences
+    watchlistPosition: savedPrefs.watchlistPosition || "left", // left (default) | right
+    watchlistColumns: Array.isArray(savedPrefs.watchlistColumns) && savedPrefs.watchlistColumns.length
+      ? savedPrefs.watchlistColumns.slice()
+      : DEFAULT_WATCHLIST_COLUMNS.slice(),
+    leftCollapsed: Boolean(savedPrefs.leftCollapsed),
+    leftWidth: Number(savedPrefs.leftWidth || 256),
+    rightWidth: Number(savedPrefs.rightWidthV2 || 324),
+    rightDefaultMode: savedPrefs.rightDefaultMode || "eastmoney", // eastmoney | full_details
+    orderbookLevels: Number(savedPrefs.orderbookLevels || 5),
+    toastsEnabled: savedPrefs.toastsEnabled !== false,
+
+    // Custom Views, 4-Edge Positional Collapsible Docks & Multi-View Replay
+    customViews: loadStoredCustomViews(),
+    activeViewId: savedPrefs.activeViewId || "cv_default",
+    dockCollapsed: Object.assign(
+      { top: false, bottom: false, left: Boolean(savedPrefs.leftCollapsed), right: false },
+      savedPrefs.dockCollapsed || {}
+    ),
+    dockSizes: Object.assign(
+      { top: 32, bottom: 36, left: Number(savedPrefs.leftWidth || 256), right: Number(savedPrefs.rightWidthV2 || 324) },
+      savedPrefs.dockSizes || {},
+      { right: Number(savedPrefs.rightWidthV2 || 324) }
+    ),
+    dockActiveTab: { top: 0, bottom: 0, left: 0, right: 0 },
+    dockModuleHooks: [],
+    centerModuleHooks: [],
+    focusedChart: null,
+    barCutTime: "",
+    lastIntradayReloadTs: 0,
+    lastReplayFrameIdx: -1,
+    wlFilter: {
+      text: "",
+      board: "ALL",
+      industry: "ALL",
+      pct: "ALL",
+      metric: "ALL",
+      sortBy: "",
+      sortDir: "desc",
+    },
+    wlFilterDrawerOpen: false,
+
+    // Keyboard Flow & Multi-Screen Preferences
+    keyboard: Object.assign(
+      { upDownMode: "zoom", wizardEnabled: true, captureF5: true, multiScreenRoute: true },
+      savedPrefs.keyboard || {}
+    ),
+    lastFocusArea: "chart", // chart | watchlist
+
+    // Draggable A-Share K-Line Shortlist Float Window (Full Viewport Position: Fixed)
+    shortlist: {
+      enabled: savedPrefs.shortlist?.enabled !== false,
+      compact: Boolean(savedPrefs.shortlist?.compact),
+      opacity: Number(savedPrefs.shortlist?.opacity ?? 0.88),
+      pos: savedPrefs.shortlist?.pos || { x: 306, y: 205 },
+      fields: Array.isArray(savedPrefs.shortlist?.fields) && savedPrefs.shortlist.fields.length
+        ? savedPrefs.shortlist.fields.slice()
+        : DEFAULT_SHORTLIST_FIELDS.slice(),
+    },
+    lastHoverBarCtx: null,
+
     // Browser Tabs
     tabs: [
-      { id: "tab_1", type: "superchart", code: savedPrefs.selectedCode || "300033.SZ", name: "同花顺", tf: "D", layout: "single" },
+      { id: "tab_1", type: "superchart", code: savedPrefs.selectedCode || "300033.SZ", name: "同花顺", tf: "D", layout: "view:" + (savedPrefs.activeViewId || "cv_default") },
       { id: "tab_2", type: "newtab", title: "新标签页" },
     ],
     activeTabId: "tab_1",
     tabSeq: 3,
 
-    // Right Sidebar & Inspector
+    // Sidebars & Inspector
     collapsedGroups: new Set(),
     watchlistGroups: [],
     quoteMap: new Map(),
     overviewCache: new Map(),
-    activePane: "details", // details | ai | alerts | orderbook | memo
+    activePane: savedPrefs.rightDefaultMode === "full_details" ? "full_details" : "details", // details | full_details | ai | alerts | memo
     alertSubTab: "log", // log | rules
     sidebarCollapsed: false,
 
@@ -165,6 +383,7 @@
   }
 
   function pushToast(title, body, code = "", level = "INFO") {
+    if (!state.toastsEnabled && level !== "CRITICAL") return;
     const stack = $("#urgent-toast-stack");
     if (!stack) return;
     const el = document.createElement("div");
@@ -191,8 +410,8 @@
       };
     }
     stack.prepend(el);
-    while (stack.children.length > 4) stack.lastElementChild.remove();
-    setTimeout(() => el.remove(), 6500);
+    while (stack.children.length > 2) stack.lastElementChild.remove();
+    setTimeout(() => el.remove(), 5500);
   }
 
   /* ========================================================================
@@ -202,7 +421,11 @@
     if (tab.type === "superchart") {
       const q = state.quoteMap.get(tab.code);
       const shortCode = (tab.code || "").split(".")[0];
-      const layLbl = LAYOUT_META[tab.layout]?.badge || "1×1";
+      let layLbl = LAYOUT_META[tab.layout]?.badge || "1×1";
+      if (String(tab.layout || "").startsWith("view:")) {
+        const cv = getViewById(tab.layout.slice(5));
+        layLbl = cv ? cv.shortName || cv.center?.grid || "自定义" : "自定义";
+      }
       if (q && q.latest) {
         const pct = Number(q.change_pct || 0);
         const cls = pct > 0 ? "up" : pct < 0 ? "dn" : "muted";
@@ -210,15 +433,14 @@
         return `
           <span class="b-tab-dot" style="background:${pct >= 0 ? "var(--up)" : "var(--dn)"};"></span>
           <span class="b-tab-title">
-            <b class="num" style="color:#fff;">${esc(shortCode)}</b>
+            <b class="num b-tab-code">${esc(shortCode)}</b>
             <span class="num ${cls}">${arrow} ${Number(q.latest).toFixed(2)} ${pct > 0 ? "+" : ""}${pct.toFixed(2)}%</span>
-            <span class="muted" style="font-size:10.5px;">/ ${esc(layLbl)}</span>
           </span>
         `;
       }
       return `
         <span class="b-tab-dot"></span>
-        <span class="b-tab-title"><b>${esc(tab.name || shortCode)}</b> <span class="muted">/ ${esc(layLbl)}</span></span>
+        <span class="b-tab-title"><b class="b-tab-code">${esc(tab.name || shortCode)}</b></span>
       `;
     }
 
@@ -298,13 +520,21 @@
   async function activateTab(tid) {
     const tab = state.tabs.find((t) => t.id === tid);
     if (!tab) return;
+    const pePop = $("#qt-pe-popover");
+    if (pePop) pePop.classList.add("hidden");
     state.activeTabId = tid;
     renderBrowserTabs();
+
+    // New Tab (快捷导航/当前持仓/报警积木/视图编辑), standalone View Editor, and Alert Studio cover 100% fullscreen below #top-chrome
+    const isCoverFullscreen = tab.type === "newtab" || tab.type === "view_editor" || tab.type === "alert_studio";
+    const isChartStage = tab.type === "superchart";
+    document.body.classList.toggle("is-newtab-cover", isCoverFullscreen);
+    document.body.classList.toggle("is-chart-stage", isChartStage);
 
     const scView = $("#view-superchart");
     const hubView = $("#view-hub-host");
 
-    if (tab.type === "superchart") {
+    if (isChartStage) {
       hubView.classList.remove("active");
       scView.classList.remove("active");
       void scView.offsetWidth;
@@ -314,12 +544,15 @@
       }
       syncSuperchartToolbar(tab);
       await mountSuperchartLayout(tab);
+      applyShortlistWindowUI();
+      resizeAllActiveChartsSoon();
     } else {
       destroyActiveCharts();
       scView.classList.remove("active");
       hubView.classList.remove("active");
       void hubView.offsetWidth;
       hubView.classList.add("active");
+      applyShortlistWindowUI();
       await renderHubStage(tab);
     }
   }
@@ -352,7 +585,7 @@
       code: c,
       name: state.quoteMap.get(c)?.name || c,
       tf: "D",
-      layout: layoutOverride || "single",
+      layout: layoutOverride || `view:${state.activeViewId}`,
     });
   }
 
@@ -381,6 +614,39 @@
     });
   }
 
+  function buildViewEditorCtx(editViewId = null) {
+    const initView = editViewId ? getViewById(editViewId) : null;
+    return {
+      moduleCatalog: VIEW_MODULES_CATALOG,
+      initialView: initView,
+      getViews: () => getAllViews(),
+      getActiveViewId: () => state.activeViewId,
+      getActiveView: () => getActiveView(),
+      getSymbolOptions: () => {
+        const out = [];
+        state.quoteMap.forEach((q, code) => out.push({ code, name: q.name || code }));
+        return out;
+      },
+      onSaveView: (viewObj) => saveCustomView(viewObj),
+      onDeleteView: (vid) => deleteCustomView(vid),
+      onApplyView: (viewObj, opts = {}) => applyCustomView(viewObj, opts),
+      onOpenSplitView: (vid) => openSplitScreenClone(vid),
+      onToggleWideCanvas: () => {
+        if (document.body.classList.contains("is-newtab-cover")) {
+          pushToast("⛶ 已处于全屏宽画布模式", "当前视图编辑器已占满全屏空间");
+          return;
+        }
+        const bothCollapsed = state.dockCollapsed.left && state.dockCollapsed.right;
+        state.dockCollapsed.left = !bothCollapsed;
+        state.dockCollapsed.right = !bothCollapsed;
+        state.leftCollapsed = state.dockCollapsed.left;
+        state.sidebarCollapsed = state.dockCollapsed.right;
+        savePrefs({ dockCollapsed: state.dockCollapsed, leftCollapsed: state.leftCollapsed });
+        applyPositionalDocks();
+      },
+    };
+  }
+
   async function renderHubStage(tab) {
     const host = $("#view-hub-host");
     const cbs = {
@@ -398,7 +664,27 @@
     const code = tab.code || state.selectedCode;
     switch (tab.type) {
       case "newtab":
-        window.QTViews.renderNewTabHub(host, cbs);
+        await window.QTViews.renderNewTabHub(host, {
+          ...cbs,
+          activeTab: tab.subTab || "hub",
+          selectedCode: state.selectedCode,
+          selectedName: state.selectedName,
+          onNewTabSection: (sec) => {
+            tab.subTab = sec;
+          },
+          getServerSnapshot: () => state.serverSnapshot,
+          onRulesChanged: async () => {
+            const r = await apiGet("/api/custom-alerts");
+            if (state.serverSnapshot) state.serverSnapshot.custom_alerts = r.rules;
+            renderInspectorAlerts();
+            if (state.primaryChart) state.primaryChart.setAlertLines(extractAlertLinesForCode(state.selectedCode));
+          },
+          openAlertStudio: (rid) => openAlertStudioTab(rid),
+          openViewEditor: (vid) => openViewEditorTab(vid),
+          viewEditorCtx: buildViewEditorCtx(null),
+          openOAuthPool: () => openOAuthPoolModal(),
+          pushToast: (t, m, c, lv) => pushToast(t, m, c, lv),
+        });
         break;
       case "financials":
         await window.QTViews.renderFinancialsPage(host, code, tab.subTab || "overview", cbs);
@@ -430,8 +716,46 @@
       case "news":
         await window.QTViews.renderNewsPage(host, tab.code || "", cbs);
         break;
+      case "anomalies":
+        await window.QTViews.renderAnomaliesPage(host, {
+          ...cbs,
+          selectedCode: state.selectedCode,
+          selectedName: state.selectedName,
+          getServerSnapshot: () => state.serverSnapshot,
+          getWatchlistCodes: () => {
+            const set = new Set();
+            (state.watchlistGroups || []).forEach((g) => (g.items || []).forEach((it) => set.add(it.code)));
+            return set;
+          },
+          openAlertModal: () => openCustomAlertModal(),
+          openAlertStudio: (rid) => openAlertStudioTab(rid),
+          onAckAll: async () => {
+            await apiPost("/api/alerts/ack", {});
+          },
+        });
+        break;
       case "portfolio":
-        await window.QTViews.renderPortfolioPage(host, cbs);
+        await window.QTViews.renderPortfolioPage(host, {
+          ...cbs,
+          openOAuthPool: () => openOAuthPoolModal(),
+          pushToast: (t, m, c, lv) => pushToast(t, m, c, lv),
+        });
+        break;
+      case "alert_studio":
+        await window.QTViews.renderAlertStudioPage(host, {
+          ...cbs,
+          editRuleId: tab.editRuleId || null,
+          selectedCode: state.selectedCode,
+          selectedName: state.selectedName,
+          getServerSnapshot: () => state.serverSnapshot,
+          onRulesChanged: async () => {
+            const r = await apiGet("/api/custom-alerts");
+            if (state.serverSnapshot) state.serverSnapshot.custom_alerts = r.rules;
+            renderInspectorAlerts();
+            if (state.primaryChart) state.primaryChart.setAlertLines(extractAlertLinesForCode(state.selectedCode));
+          },
+          pushToast: (t, m, c, lv) => pushToast(t, m, c, lv),
+        });
         break;
       case "yield_curve":
         await window.QTViews.renderYieldCurvePage(host);
@@ -439,9 +763,1054 @@
       case "market":
         await window.QTViews.renderMarketOverviewPage(host, cbs);
         break;
+      case "view_editor": {
+        window.QTViews.renderViewEditorPage(host, buildViewEditorCtx(tab.editViewId || null));
+        break;
+      }
+      case "settings":
+        await window.QTViews.renderSettingsPage(host, {
+          section: tab.subTab || "all",
+          onSectionChange: (sec) => {
+            tab.subTab = sec;
+          },
+          openViewEditor: () => openViewEditorTab(null),
+          getConfig: () => ({
+            themeMode: state.themeMode,
+            polarity: state.polarity,
+            density: state.density,
+            skinId: state.skinId,
+            chartType: state.chartType,
+            indicators: state.indicators,
+            watchlistPosition: state.watchlistPosition,
+            watchlistColumns: state.watchlistColumns,
+            leftCollapsed: state.leftCollapsed,
+            rightDefaultMode: state.rightDefaultMode,
+            orderbookLevels: state.orderbookLevels,
+            toastsEnabled: state.toastsEnabled,
+            keyboard: state.keyboard,
+            sound: state.sound,
+            shortlist: state.shortlist,
+          }),
+          shortlistCatalog: SHORTLIST_CATALOG,
+          watchlistColumnsCatalog: WATCHLIST_COLUMNS_CATALOG,
+          soundPacks: SOUND_PACKS,
+          renderShortlistPreviewHtml: () => buildShortlistItemsHtml(state.lastHoverBarCtx || getSampleShortlistCtx()),
+          updateConfig: (patch) => applySettingsPatch(patch),
+          updateShortlist: (patch) => applyShortlistPatch(patch),
+          updateKeyboard: (patch) => applyKeyboardPatch(patch),
+          updateSound: (patch, testPlay = false) => {
+            Object.assign(state.sound, patch);
+            savePrefs({ sound: state.sound });
+            broadcastPrefsSync();
+            if (testPlay) playAlertSound(false);
+          },
+          openOAuthPool: () => openOAuthPoolModal(),
+          onLLMUpdated: (llm) => syncTopPoolBadge(llm),
+          resetAll: () => resetAllPreferences(),
+        });
+        break;
       default:
-        window.QTViews.renderNewTabHub(host, cbs);
+        await window.QTViews.renderNewTabHub(host, {
+          ...cbs,
+          activeTab: "hub",
+          selectedCode: state.selectedCode,
+          selectedName: state.selectedName,
+          openAlertStudio: (rid) => openAlertStudioTab(rid),
+          openViewEditor: (vid) => openViewEditorTab(vid),
+          viewEditorCtx: buildViewEditorCtx(null),
+          openOAuthPool: () => openOAuthPoolModal(),
+          pushToast: (t, m, c, lv) => pushToast(t, m, c, lv),
+        });
     }
+  }
+
+  function openSettingsTab(section = "all") {
+    openSubPageTab("settings", state.selectedCode, section);
+  }
+
+  function openViewEditorTab(editViewId = null) {
+    const existing = state.tabs.find((t) => t.type === "view_editor");
+    if (existing) {
+      existing.editViewId = editViewId || null;
+      activateTab(existing.id);
+      return;
+    }
+    createTab({
+      type: "view_editor",
+      title: "视图编辑",
+      editViewId: editViewId || null,
+    });
+  }
+
+  function openAlertStudioTab(editRuleId = null) {
+    const existing = state.tabs.find((t) => t.type === "alert_studio");
+    if (existing) {
+      existing.editRuleId = editRuleId || null;
+      activateTab(existing.id);
+      return;
+    }
+    createTab({
+      type: "alert_studio",
+      title: "报警积木",
+      editRuleId: editRuleId || null,
+    });
+  }
+
+  /* ========================================================================
+     2B. CUSTOM VIEWS & 4-EDGE POSITIONAL COLLAPSIBLE DOCK MANAGER
+     ======================================================================== */
+  function getModMeta(key) {
+    return VIEW_MODULES_CATALOG.find((m) => m.key === key) || { key, label: key, shortLabel: key, icon: "📦", color: "#64748b" };
+  }
+
+  function getAllViews() {
+    return [...BUILTIN_CUSTOM_VIEWS, ...(state.customViews || [])];
+  }
+
+  function getViewById(vid) {
+    return getAllViews().find((v) => v.id === vid) || BUILTIN_CUSTOM_VIEWS[0];
+  }
+
+  function getActiveView() {
+    return getViewById(state.activeViewId);
+  }
+
+  function saveCustomView(viewObj) {
+    if (!viewObj || !viewObj.id) return;
+    const list = (state.customViews || []).slice();
+    const idx = list.findIndex((v) => v.id === viewObj.id);
+    if (idx >= 0) list[idx] = viewObj;
+    else list.unshift(viewObj);
+    state.customViews = list;
+    saveStoredCustomViews(list);
+    renderCustomViewsPopover();
+    broadcastViewsSync();
+    pushToast("💾 自定义视图已保存", `「${viewObj.name}」已加入视图列表，可随时用于多视图回放`);
+  }
+
+  function deleteCustomView(vid) {
+    state.customViews = (state.customViews || []).filter((v) => v.id !== vid);
+    saveStoredCustomViews(state.customViews);
+    if (state.activeViewId === vid) {
+      state.activeViewId = "cv_default";
+      savePrefs({ activeViewId: state.activeViewId });
+      applyPositionalDocks();
+    }
+    renderCustomViewsPopover();
+    broadcastViewsSync();
+    pushToast("已删除自定义视图", "视图已从本地列表移除");
+  }
+
+  function applyCustomView(viewOrId, opts = {}) {
+    const viewObj = typeof viewOrId === "string" ? getViewById(viewOrId) : viewOrId;
+    if (!viewObj) return;
+    if (!viewObj.builtin) {
+      const exists = (state.customViews || []).some((v) => v.id === viewObj.id);
+      if (!exists) {
+        state.customViews = [viewObj, ...(state.customViews || [])];
+        saveStoredCustomViews(state.customViews);
+      } else {
+        state.customViews = state.customViews.map((v) => (v.id === viewObj.id ? viewObj : v));
+        saveStoredCustomViews(state.customViews);
+      }
+      broadcastViewsSync();
+    }
+    state.activeViewId = viewObj.id;
+    savePrefs({ activeViewId: viewObj.id });
+
+    // If entering replay explicitly and replay_console isn't docked, ensure bottom replay console or strip is visible
+    if (opts.enterReplay) {
+      const hasReplayConsole = ["top", "bottom", "left", "right"].some((p) => (viewObj.docks?.[p] || []).includes("replay_console"));
+      if (hasReplayConsole) {
+        const rpPos = ["bottom", "top", "left", "right"].find((p) => (viewObj.docks?.[p] || []).includes("replay_console"));
+        if (rpPos) state.dockCollapsed[rpPos] = false;
+      }
+    }
+
+    applyPositionalDocks();
+    renderCustomViewsPopover();
+
+    const layoutKey = `view:${viewObj.id}`;
+    const cur = activeTab();
+    if (opts.newTab) {
+      createTab({
+        type: "superchart",
+        code: state.selectedCode,
+        name: state.selectedName,
+        tf: cur?.tf || "D",
+        layout: layoutKey,
+      });
+    } else if (cur && cur.type === "superchart") {
+      cur.layout = layoutKey;
+      renderBrowserTabs();
+      syncSuperchartToolbar(cur);
+      mountSuperchartLayout(cur);
+    } else {
+      const existingSc = state.tabs.find((t) => t.type === "superchart");
+      if (existingSc) {
+        existingSc.layout = layoutKey;
+        activateTab(existingSc.id);
+      } else {
+        createTab({
+          type: "superchart",
+          code: state.selectedCode,
+          name: state.selectedName,
+          tf: "D",
+          layout: layoutKey,
+        });
+      }
+    }
+    if (opts.enterReplay) {
+      pushToast(`⏪ 已进入多视图回放 · ${viewObj.name}`, "支持逐笔时间轴拖动、多图K线剪断同步回放与分屏联动");
+    } else {
+      pushToast(`✓ 已应用视图 · ${viewObj.name}`, "上下左右侧边栏已按位置自动配置收起/展开按钮");
+    }
+  }
+
+  function renderCustomViewsPopover() {
+    const box = $("#custom-view-pop-list");
+    if (!box) return;
+    const views = getAllViews();
+    box.innerHTML = views
+      .map(
+        (v) => `
+      <button class="layout-item ${state.activeViewId === v.id ? "active" : ""}" data-cvid="${esc(v.id)}">
+        <span class="mini-tag num" style="min-width:44px;text-align:center;">${esc(v.center?.grid || "1x1")}</span>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:12.5px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${v.builtin ? "⭐" : "🧩"} ${esc(v.name)}</span>
+          </div>
+          <div class="muted" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(v.desc || "")}</div>
+        </div>
+      </button>`
+      )
+      .join("");
+    box.querySelectorAll("[data-cvid]").forEach((b) => {
+      b.onclick = () => {
+        closeAllPopovers();
+        applyCustomView(b.dataset.cvid);
+      };
+    });
+  }
+
+  function broadcastViewsSync() {
+    if (!msState.channel) return;
+    try {
+      msState.channel.postMessage({
+        type: "VIEWS_SYNC",
+        windowId: msState.windowId,
+        customViews: state.customViews || [],
+      });
+    } catch (_) {}
+  }
+
+  function broadcastReplaySync(payload) {
+    if (!msState.channel) return;
+    try {
+      msState.channel.postMessage({
+        type: "REPLAY_SYNC",
+        windowId: msState.windowId,
+        ...payload,
+      });
+    } catch (_) {}
+  }
+
+  function getEffectiveDocks() {
+    const v = getActiveView();
+    const raw = v?.docks || { top: ["ticker_strip"], bottom: ["replay_console"], left: ["watchlist"], right: ["orderbook"] };
+    const docks = {
+      top: [...(raw.top || [])],
+      bottom: [...(raw.bottom || [])],
+      left: [...(raw.left || [])],
+      right: [...(raw.right || [])],
+    };
+    // Keep compatibility with unified Settings "Watchlist Position = right" on built-in views
+    if (v?.builtin && state.watchlistPosition === "right") {
+      docks.left = docks.left.filter((k) => k !== "watchlist");
+      if (!docks.right.includes("watchlist")) docks.right.unshift("watchlist");
+    }
+    return docks;
+  }
+
+  function hasActiveReplayConsole() {
+    const d = getEffectiveDocks();
+    const inDock = ["top", "bottom", "left", "right"].some((p) => (d[p] || []).includes("replay_console") && !state.dockCollapsed[p]);
+    if (inDock) return true;
+    return (state.centerModuleHooks || []).some((h) => h.type === "replay_console");
+  }
+
+  function setDockCollapsed(pos, collapsed) {
+    if (!["top", "bottom", "left", "right"].includes(pos)) return;
+    state.dockCollapsed[pos] = Boolean(collapsed);
+    if (pos === "left") state.leftCollapsed = state.dockCollapsed.left;
+    if (pos === "right") state.sidebarCollapsed = state.dockCollapsed.right;
+    savePrefs({ dockCollapsed: state.dockCollapsed, leftCollapsed: state.leftCollapsed });
+    applyPositionalDocks();
+  }
+
+  function toggleDockCollapsed(pos) {
+    setDockCollapsed(pos, !state.dockCollapsed[pos]);
+  }
+
+  function resizeAllActiveChartsSoon() {
+    requestAnimationFrame(() => {
+      if (state.primaryChart) state.primaryChart.resize();
+      state.subCharts.forEach((c) => c.resize());
+    });
+  }
+
+  function mountDynamicModuleInto(hostEl, modKey, orientation = "vertical", hookBucket = "dock") {
+    const isHoriz = orientation === "horizontal";
+    const pushHook = (hook) => {
+      if (hookBucket === "center") state.centerModuleHooks.push(hook);
+      else state.dockModuleHooks.push(hook);
+    };
+
+    if (modKey === "ticker_strip") {
+      hostEl.innerHTML = `<div class="dm-ticker-strip"></div>`;
+      const strip = hostEl.querySelector(".dm-ticker-strip");
+      const paint = (snap) => {
+        const idxList = (snap?.indices || []).slice(0, 5);
+        const sent = snap?.market_sentiment || {};
+        const v = getActiveView();
+        strip.innerHTML = `
+          ${
+            idxList.length
+              ? idxList
+                  .map((ix) => {
+                    const p = Number(ix.change_pct || 0);
+                    const cls = p > 0 ? "up" : p < 0 ? "dn" : "muted";
+                    return `
+                    <button class="dm-idx-chip" data-jmp="${esc(ix.code)}" title="点击切换至 ${esc(ix.name)}">
+                      <span class="dm-idx-name">${esc(ix.name)}</span>
+                      <span class="num ${cls}" style="font-weight:700;">${Number(ix.latest || 0).toFixed(2)}</span>
+                      <span class="num ${cls}">${p > 0 ? "+" : ""}${p.toFixed(2)}%</span>
+                    </button>`;
+                  })
+                  .join("")
+              : `<span class="muted" style="font-size:11.5px;">正在加载大盘指数行情...</span>`
+          }
+          <div class="dm-breadth-mini num">
+            <span class="up">涨 ${sent.up_count ?? "--"}</span>
+            <span class="dn">跌 ${sent.down_count ?? "--"}</span>
+            <span class="muted">涨停 <b class="up">${sent.limit_up_count ?? sent.limit_up ?? "--"}</b></span>
+          </div>
+          <div class="dm-view-badge">
+            <button class="dm-view-pill" data-act="open-ve" title="点击进入可视化视图编辑器调整布局">🧩 视图：${esc(v.shortName || v.name)}</button>
+          </div>
+        `;
+        strip.querySelectorAll("[data-jmp]").forEach((b) => {
+          b.onclick = () => openOrFocusSuperchart(b.dataset.jmp);
+        });
+        const veBtn = strip.querySelector('[data-act="open-ve"]');
+        if (veBtn) veBtn.onclick = () => openViewEditorTab(state.activeViewId);
+      };
+      paint(state.serverSnapshot);
+      pushHook({ type: "ticker_strip", render: paint });
+      return;
+    }
+
+    if (modKey === "replay_console") {
+      hostEl.innerHTML = `<div class="dm-replay-console ${isHoriz ? "" : "vertical-mode"}"></div>`;
+      const box = hostEl.querySelector(".dm-replay-console");
+      const paint = (snap) => {
+        const isServerReplay = snap?.mode === "replay";
+        const isBarCut = state.barCutMode && state.primaryChart;
+        const views = getAllViews();
+        let pct = 0;
+        let pctTxt = "0%";
+        let playLbl = "▶ 播放";
+        let modeLbl = isBarCut ? "✂️ 多图剪断" : isServerReplay ? "⏪ 逐笔回放" : "📊 实时/复盘";
+
+        if (isBarCut) {
+          const tot = Math.max(1, state.primaryChart.fullCandles.length);
+          const cur = (state.primaryChart.cutIndex ?? tot - 1) + 1;
+          pct = (cur / tot) * 100;
+          pctTxt = `${cur}/${tot}`;
+          playLbl = state.barCutTimer ? "⏸ 暂停" : "▶ 自动步进";
+        } else if (isServerReplay) {
+          pct = Number(snap.progress_pct || 0);
+          pctTxt = `${pct.toFixed(0)}%`;
+          playLbl = snap.paused ? "▶ 播放" : "⏸ 暂停";
+        }
+
+        const speed = Number(snap?.speed ?? 10);
+        const clkRaw = snap?.market_clock || "--:--:--";
+        const clkShort = clkRaw.length > 10 ? clkRaw.slice(-8) : clkRaw;
+
+        box.innerHTML = `
+          <div class="dm-rp-group">
+            <span class="rp-tag">${modeLbl}</span>
+            <span class="num muted" style="font-size:11px;min-width:56px;">${esc(clkShort)}</span>
+            <button class="dm-rp-btn primary" data-rc="play">${playLbl}</button>
+            <button class="dm-rp-btn" data-rc="step" title="单步前进 (支持逐笔与多图K线剪断)">▶| 步进</button>
+          </div>
+          ${
+            isServerReplay && !isBarCut
+              ? `<div class="dm-rp-group">
+                  ${[1, 5, 10, 30, 60, 0]
+                    .map((s) => `<button class="dm-rp-btn ${speed === s ? "active" : ""}" data-rc-spd="${s}">${s === 0 ? "MAX" : `${s}x`}</button>`)
+                    .join("")}
+                </div>
+                <div class="dm-rp-group">
+                  ${["09:30", "10:30", "13:00", "14:30"]
+                    .map((t) => `<button class="dm-rp-btn" data-rc-seek="${t}:00">${t}</button>`)
+                    .join("")}
+                </div>`
+              : ""
+          }
+          <div class="dm-rp-track-wrap" title="点击时间轴进度条直接跳转回放位置">
+            <div class="dm-rp-track" data-rc="track"><div class="dm-rp-fill" style="width:${pct.toFixed(1)}%;"></div></div>
+            <span class="num muted" style="font-size:11px;min-width:34px;">${esc(pctTxt)}</span>
+          </div>
+          <div class="dm-rp-group">
+            ${
+              isBarCut
+                ? `<button class="dm-rp-btn" data-rc="exit_cut" style="color:#f87171;">✕ 退出剪断</button>`
+                : `<button class="dm-rp-btn" data-rc="bar_cut" title="对当前视图内所有图表同步开启历史K线剪断回放">✂️ 多图剪断</button>`
+            }
+            <select class="dm-rp-view-sel" data-rc="view_sel" title="切换当前回放自定义视图">
+              ${views.map((v) => `<option value="${esc(v.id)}" ${v.id === state.activeViewId ? "selected" : ""}>视图: ${esc(v.shortName || v.name)}</option>`).join("")}
+            </select>
+            <button class="dm-rp-btn accent-outline" data-rc="new_tab_view" title="在新建标签页中打开另一个回放视图，多标签自由切换回放">＋ 多视图标签</button>
+            <button class="dm-rp-btn accent-outline" data-rc="split_view" title="启动独立同步回放分屏窗口（可拖至外接副屏），多视图同时回放">🪟 分屏多视图</button>
+            <button class="dm-rp-btn" data-rc="edit_view" title="进入可视化视图编辑器修改当前回放布局">🧩 编辑</button>
+          </div>
+        `;
+
+        const playBtn = box.querySelector('[data-rc="play"]');
+        if (playBtn) playBtn.onclick = () => toggleReplayPlayPause();
+        const stepBtn = box.querySelector('[data-rc="step"]');
+        if (stepBtn) stepBtn.onclick = () => stepReplayForward();
+        const barCutBtn = box.querySelector('[data-rc="bar_cut"]');
+        if (barCutBtn) barCutBtn.onclick = () => startQuickMultiBarReplay();
+        const exitCutBtn = box.querySelector('[data-rc="exit_cut"]');
+        if (exitCutBtn) exitCutBtn.onclick = () => exitAllBarReplay(true);
+
+        box.querySelectorAll("[data-rc-spd]").forEach((b) => {
+          b.onclick = () => apiPost("/api/control", { action: "set_speed", speed: Number(b.dataset.rcSpd) });
+        });
+        box.querySelectorAll("[data-rc-seek]").forEach((b) => {
+          b.onclick = () => {
+            apiPost("/api/control", { action: "seek", time: b.dataset.rcSeek }).then(() => reloadActiveIntradayCharts(true));
+          };
+        });
+        const track = box.querySelector('[data-rc="track"]');
+        if (track) {
+          track.onclick = (e) => {
+            const rect = track.getBoundingClientRect();
+            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            if (state.barCutMode && state.primaryChart) {
+              const idx = Math.floor(ratio * Math.max(1, state.primaryChart.fullCandles.length - 1));
+              state.primaryChart.setBarReplayCutIndex(idx);
+              syncAllSubChartsToPrimaryCut(true);
+              updateReplayStripUI();
+            } else {
+              apiPost("/api/control", { action: "seek_pct", pct: ratio * 100 }).then(() => reloadActiveIntradayCharts(true));
+            }
+          };
+        }
+        const vsel = box.querySelector('[data-rc="view_sel"]');
+        if (vsel) {
+          vsel.onchange = (e) => applyCustomView(e.target.value, { enterReplay: true });
+        }
+        const ntBtn = box.querySelector('[data-rc="new_tab_view"]');
+        if (ntBtn) {
+          ntBtn.onclick = () => {
+            const list = getAllViews();
+            const curI = list.findIndex((v) => v.id === state.activeViewId);
+            const nextV = list[(curI + 1) % list.length] || list[0];
+            applyCustomView(nextV.id, { newTab: true, enterReplay: true });
+          };
+        }
+        const spBtn = box.querySelector('[data-rc="split_view"]');
+        if (spBtn) {
+          spBtn.onclick = () => {
+            const list = getAllViews();
+            const curI = list.findIndex((v) => v.id === state.activeViewId);
+            const nextV = list[(curI + 1) % list.length] || list[0];
+            openSplitScreenClone(nextV.id);
+          };
+        }
+        const edBtn = box.querySelector('[data-rc="edit_view"]');
+        if (edBtn) edBtn.onclick = () => openViewEditorTab(state.activeViewId);
+      };
+      paint(state.serverSnapshot);
+      pushHook({ type: "replay_console", render: paint });
+      return;
+    }
+
+    if (modKey === "tape") {
+      if (isHoriz) {
+        hostEl.innerHTML = `<div class="dm-horiz-strip"></div>`;
+        const strip = hostEl.querySelector(".dm-horiz-strip");
+        const paint = (snap) => {
+          const list = (snap?.tape || []).slice(0, 14);
+          strip.innerHTML = `<b style="color:var(--text-bright);flex-shrink:0;">⚡ 实时逐笔</b>` + (
+            list.length
+              ? list
+                  .map((t) => {
+                    const up = t.side === "B" || Number(t.dir || 0) >= 0;
+                    const vol = Number(t.delta_vol ?? t.vol ?? 0);
+                    return `<span class="dm-strip-pill num" data-jmp="${esc(t.code || "")}">
+                      <span class="muted">${esc((t.time || "").slice(-8))}</span>
+                      <b>${esc(t.name || t.code || "")}</b>
+                      <span class="${up ? "up" : "dn"}">${Number(t.price || 0).toFixed(2)}</span>
+                      <span>${Math.max(1, Math.round(vol / 100))}手</span>
+                    </span>`;
+                  })
+                  .join("")
+              : `<span class="muted">等待逐笔成交回放...</span>`
+          );
+          strip.querySelectorAll("[data-jmp]").forEach((el) => {
+            if (el.dataset.jmp) el.onclick = () => openOrFocusSuperchart(el.dataset.jmp);
+          });
+        };
+        paint(state.serverSnapshot);
+        pushHook({ type: "tape", render: paint });
+      } else {
+        hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>⚡ 实时逐笔成交</span><span class="muted num">全市场/当前</span></div><div class="dm-card-body num"></div></div>`;
+        const body = hostEl.querySelector(".dm-card-body");
+        const paint = (snap) => {
+          const all = snap?.tape || [];
+          const filtered = all.filter((t) => !t.code || t.code === state.selectedCode);
+          const list = (filtered.length >= 4 ? filtered : all).slice(0, 30);
+          body.innerHTML = list.length
+            ? list
+                .map((t) => {
+                  const up = t.side === "B" || Number(t.dir || 0) >= 0;
+                  const vol = Number(t.delta_vol ?? t.vol ?? 0);
+                  return `<div class="dm-row clickable" data-jmp="${esc(t.code || "")}">
+                    <span class="muted">${esc((t.time || "").slice(-8))}</span>
+                    <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(t.name || t.code || "")}</span>
+                    <span class="${up ? "up" : "dn"}" style="font-weight:700;">${Number(t.price || 0).toFixed(2)}</span>
+                    <span class="${up ? "up" : "dn"}" style="min-width:46px;text-align:right;">${Math.max(1, Math.round(vol / 100))}手 ${up ? "B" : "S"}</span>
+                  </div>`;
+                })
+                .join("")
+            : `<div class="muted" style="padding:14px;text-align:center;">等待逐笔成交数据...</div>`;
+          body.querySelectorAll("[data-jmp]").forEach((el) => {
+            if (el.dataset.jmp) el.onclick = () => openOrFocusSuperchart(el.dataset.jmp);
+          });
+        };
+        paint(state.serverSnapshot);
+        pushHook({ type: "tape", render: paint });
+      }
+      return;
+    }
+
+    if (modKey === "anomalies") {
+      if (isHoriz) {
+        hostEl.innerHTML = `<div class="dm-horiz-strip"></div>`;
+        const strip = hostEl.querySelector(".dm-horiz-strip");
+        const paint = (snap) => {
+          const list = (snap?.alerts || []).slice(0, 12);
+          strip.innerHTML = `<b style="color:var(--text-bright);flex-shrink:0;">🚨 异动雷达</b>` + (
+            list.length
+              ? list
+                  .map(
+                    (a) => `<span class="dm-strip-pill" data-jmp="${esc(a.code || "")}">
+                    <span class="muted num">${esc((a.ts || "").slice(-8))}</span>
+                    <b style="color:var(--accent);">${esc(a.name || a.code)}</b>
+                    <span>${esc(a.message || "")}</span>
+                  </span>`
+                  )
+                  .join("")
+              : `<span class="muted">暂无最新盘中异动</span>`
+          );
+          strip.querySelectorAll("[data-jmp]").forEach((el) => {
+            if (el.dataset.jmp) el.onclick = () => openOrFocusSuperchart(el.dataset.jmp);
+          });
+        };
+        paint(state.serverSnapshot);
+        pushHook({ type: "anomalies", render: paint });
+      } else {
+        hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>🚨 异动与警报雷达</span><button class="tv-btn ghost xs" data-act="new-al">+ 规则</button></div><div class="dm-card-body"></div></div>`;
+        hostEl.querySelector('[data-act="new-al"]').onclick = () => openCustomAlertModal();
+        const body = hostEl.querySelector(".dm-card-body");
+        const paint = (snap) => {
+          const list = (snap?.alerts || []).slice(0, 30);
+          body.innerHTML = list.length
+            ? list
+                .map(
+                  (a) => `<div class="dm-row clickable" data-jmp="${esc(a.code || "")}">
+                  <span class="muted num" style="flex-shrink:0;">${esc((a.ts || "").slice(-8))}</span>
+                  <b style="color:var(--accent);flex-shrink:0;">${esc(a.name || a.code)}</b>
+                  <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.message || "")}</span>
+                </div>`
+                )
+                .join("")
+            : `<div class="muted" style="padding:14px;text-align:center;">暂无触发的盘中异动</div>`;
+          body.querySelectorAll("[data-jmp]").forEach((el) => {
+            if (el.dataset.jmp) el.onclick = () => openOrFocusSuperchart(el.dataset.jmp);
+          });
+        };
+        paint(state.serverSnapshot);
+        pushHook({ type: "anomalies", render: paint });
+      }
+      return;
+    }
+
+    if (modKey === "news") {
+      if (isHoriz) {
+        hostEl.innerHTML = `<div class="dm-horiz-strip"></div>`;
+        const strip = hostEl.querySelector(".dm-horiz-strip");
+        const paint = (snap) => {
+          const list = (snap?.all_announcements || []).slice(0, 10);
+          strip.innerHTML = `<b style="color:var(--text-bright);flex-shrink:0;">📰 公告快讯</b>` + (
+            list.length
+              ? list
+                  .map(
+                    (n) => `<span class="dm-strip-pill" data-jmp="${esc(n.code || "")}">
+                    <span class="muted num">${esc((n.publish_time || "").slice(-8))}</span>
+                    <b>${esc(n.name || n.code || "")}</b>
+                    <span>${esc((n.title || "").slice(0, 28))}</span>
+                  </span>`
+                  )
+                  .join("")
+              : `<span class="muted">暂无公告快讯</span>`
+          );
+          strip.querySelectorAll("[data-jmp]").forEach((el) => {
+            if (el.dataset.jmp) el.onclick = () => openOrFocusSuperchart(el.dataset.jmp);
+          });
+        };
+        paint(state.serverSnapshot);
+        pushHook({ type: "news", render: paint });
+      } else {
+        hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>📰 公告与实时快讯</span></div><div class="dm-card-body"></div></div>`;
+        const body = hostEl.querySelector(".dm-card-body");
+        const paint = (snap) => {
+          const list = (snap?.all_announcements || []).slice(0, 24);
+          body.innerHTML = list.length
+            ? list
+                .map(
+                  (n) => `<div class="dm-row clickable" data-jmp="${esc(n.code || "")}" style="flex-direction:column;align-items:flex-start;gap:2px;">
+                  <div style="display:flex;justify-content:space-between;width:100%;font-size:11px;">
+                    <b style="color:var(--accent);">${esc(n.name || n.code || "市场")}</b>
+                    <span class="muted num">${esc((n.publish_time || "").slice(5, 16))}</span>
+                  </div>
+                  <div style="color:var(--text-main);line-height:1.35;">${esc(n.title || "")}</div>
+                </div>`
+                )
+                .join("")
+            : `<div class="muted" style="padding:14px;text-align:center;">暂无最新公告</div>`;
+          body.querySelectorAll("[data-jmp]").forEach((el) => {
+            if (el.dataset.jmp) el.onclick = () => openOrFocusSuperchart(el.dataset.jmp);
+          });
+        };
+        paint(state.serverSnapshot);
+        pushHook({ type: "news", render: paint });
+      }
+      return;
+    }
+
+    if (modKey === "breadth") {
+      hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>🌡️ 市场情绪与领涨板块</span></div><div class="dm-card-body"></div></div>`;
+      const body = hostEl.querySelector(".dm-card-body");
+      const paint = (snap) => {
+        const s = snap?.market_sentiment || {};
+        const secs = (snap?.sectors || []).slice(0, 8);
+        body.innerHTML = `
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;" class="num">
+            <div style="padding:6px;border-radius:6px;background:var(--up-bg);text-align:center;"><div class="up" style="font-weight:800;font-size:14px;">${s.up_count ?? "--"}</div><div class="muted" style="font-size:10px;">上涨家数</div></div>
+            <div style="padding:6px;border-radius:6px;background:var(--dn-bg);text-align:center;"><div class="dn" style="font-weight:800;font-size:14px;">${s.down_count ?? "--"}</div><div class="muted" style="font-size:10px;">下跌家数</div></div>
+            <div style="padding:6px;border-radius:6px;background:var(--bg-card);border:1px solid var(--border);text-align:center;"><div class="up" style="font-weight:800;font-size:14px;">${s.limit_up_count ?? s.limit_up ?? "--"}</div><div class="muted" style="font-size:10px;">涨停家数</div></div>
+          </div>
+          ${secs
+            .map((sc) => {
+              const p = Number(sc.avg_pct || sc.change_pct || 0);
+              return `<div class="dm-row num"><span>${esc(sc.name)}</span><span class="${p >= 0 ? "up" : "dn"}" style="font-weight:700;">${p > 0 ? "+" : ""}${p.toFixed(2)}%</span></div>`;
+            })
+            .join("")}
+        `;
+      };
+      paint(state.serverSnapshot);
+      pushHook({ type: "breadth", render: paint });
+      return;
+    }
+
+    if (modKey === "sector_heatmap") {
+      hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>🧭 全市场行业板块热力</span></div><div class="dm-card-body" style="padding:0;position:relative;" id="dm-hm-box"></div></div>`;
+      const hmBox = hostEl.querySelector("#dm-hm-box");
+      apiGet("/api/heatmap?kind=stock")
+        .then((hm) => {
+          const paintHm = () =>
+            window.QTCharts.renderTreemap(hmBox, hm, {
+              onTileClick: (it, isStocks) => {
+                if (isStocks) openOrFocusSuperchart(it.code);
+                else openSubPageTab("heatmap_stock");
+              },
+            });
+          paintHm();
+          const ro = new ResizeObserver(() => paintHm());
+          ro.observe(hmBox);
+          state.layoutCleanups.push(() => ro.disconnect());
+        })
+        .catch(() => {});
+      return;
+    }
+
+    // Mirror cards when watchlist / orderbook / ai_chat / full_details / memo placed inside center grid cells
+    if (modKey === "orderbook") {
+      hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>📊 实时五档盘口</span><span class="muted num" data-ob-sym>${esc(state.selectedCode)}</span></div><div class="dm-card-body num"></div></div>`;
+      const body = hostEl.querySelector(".dm-card-body");
+      const symTag = hostEl.querySelector("[data-ob-sym]");
+      const paint = (snap) => {
+        const q = snap?.selected?.quote || state.quoteMap.get(state.selectedCode) || {};
+        if (symTag) symTag.textContent = `${q.name || state.selectedName} ${state.selectedCode}`;
+        const asks = (q.asks || []).slice(0, 5).reverse();
+        const bids = (q.bids || []).slice(0, 5);
+        const normP = (lv) => (Array.isArray(lv) ? Number(lv[0] || 0) : Number(lv?.price || 0));
+        const normS = (lv) => (Array.isArray(lv) ? Number(lv[1] || 0) : Number(lv?.size || 0));
+        body.innerHTML = `
+          ${asks.map((a, i) => `<div class="dm-row"><span class="muted">卖${asks.length - i}</span><span class="dn" style="font-weight:700;">${normP(a).toFixed(2)}</span><span>${Math.round(normS(a) / 100)}手</span></div>`).join("")}
+          <div style="border-top:1px dashed var(--border);margin:4px 0;"></div>
+          ${bids.map((b, i) => `<div class="dm-row"><span class="muted">买${i + 1}</span><span class="up" style="font-weight:700;">${normP(b).toFixed(2)}</span><span>${Math.round(normS(b) / 100)}手</span></div>`).join("")}
+        `;
+      };
+      paint(state.serverSnapshot);
+      pushHook({ type: "orderbook_mirror", render: paint });
+      return;
+    }
+
+    if (modKey === "watchlist") {
+      hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>⭐ 自选股快览</span></div><div class="dm-card-body num"></div></div>`;
+      const body = hostEl.querySelector(".dm-card-body");
+      const paint = () => {
+        const items = [];
+        (state.watchlistGroups || []).forEach((g) => (g.items || []).forEach((it) => items.push(it)));
+        body.innerHTML = items
+          .slice(0, 28)
+          .map((it) => {
+            const p = Number(it.change_pct || 0);
+            return `<div class="dm-row clickable" data-jmp="${esc(it.code)}">
+              <span style="font-weight:600;color:var(--text-bright);">${esc(it.name)}</span>
+              <span class="muted">${esc(it.code.split(".")[0])}</span>
+              <span class="${p >= 0 ? "up" : "dn"}" style="font-weight:700;">${Number(it.latest || 0).toFixed(2)} (${p > 0 ? "+" : ""}${p.toFixed(2)}%)</span>
+            </div>`;
+          })
+          .join("");
+        body.querySelectorAll("[data-jmp]").forEach((el) => {
+          el.onclick = () => selectSymbol(el.dataset.jmp);
+        });
+      };
+      paint();
+      pushHook({ type: "watchlist_mirror", render: paint });
+      return;
+    }
+
+    const meta = getModMeta(modKey);
+    hostEl.innerHTML = `<div class="dm-card"><div class="dm-card-hdr"><span>${meta.icon} ${esc(meta.label)}</span></div><div class="dm-card-body muted">${esc(meta.desc)}</div></div>`;
+  }
+
+  function applyPositionalDocks() {
+    const docks = getEffectiveDocks();
+    const pool = $("#dock-module-pool");
+    const wlSec = $("#wl-section");
+    const inspSec = $("#inspector-section");
+    const rightWlDock = $("#right-wl-dock");
+    const wlHRes = $("#wl-h-resizer");
+
+    // Park stateful core modules safely before remounting into their assigned positional docks
+    if (pool) {
+      if (wlSec) pool.appendChild(wlSec);
+      if (inspSec) pool.appendChild(inspSec);
+    }
+    state.dockModuleHooks = [];
+
+    const dockConfig = {
+      top: {
+        el: $("#dock-top"),
+        body: $("#dock-top-body"),
+        tabs: $("#dock-top-tabs"),
+        res: $("#top-h-resizer"),
+        toggle: $("#btn-toggle-top-dock"),
+        orient: "horizontal",
+      },
+      bottom: {
+        el: $("#dock-bottom"),
+        body: $("#dock-bottom-body"),
+        tabs: $("#dock-bottom-tabs"),
+        res: $("#bottom-h-resizer"),
+        toggle: $("#btn-toggle-bottom-dock"),
+        orient: "horizontal",
+      },
+      left: {
+        el: $("#left-sidebar"),
+        body: $("#dock-left-body"),
+        tabs: $("#dock-left-tabs"),
+        res: $("#left-v-resizer"),
+        toggle: $("#btn-toggle-left-dock"),
+        orient: "vertical",
+      },
+      right: {
+        el: $("#right-sidebar"),
+        body: $("#dock-right-body"),
+        tabs: $("#dock-right-tabs"),
+        res: $("#sidebar-v-resizer"),
+        toggle: $("#btn-toggle-right-dock"),
+        orient: "vertical",
+      },
+    };
+
+    if (rightWlDock) rightWlDock.classList.add("hidden");
+    if (wlHRes) wlHRes.classList.add("hidden");
+
+    const posTitles = { top: "顶部栏", bottom: "底部栏", left: "左侧栏", right: "右侧栏" };
+
+    ["top", "bottom", "left", "right"].forEach((pos) => {
+      const cfg = dockConfig[pos];
+      if (!cfg.el || !cfg.body) return;
+      const mods = docks[pos] || [];
+
+      // Clear previous dynamic children (preserving #right-wl-dock & #wl-h-resizer on right)
+      Array.from(cfg.body.children).forEach((ch) => {
+        if (ch.id !== "right-wl-dock" && ch.id !== "wl-h-resizer") ch.remove();
+      });
+
+      if (!mods.length) {
+        cfg.el.classList.add("empty-dock");
+        cfg.el.classList.remove("collapsed");
+        if (cfg.res) cfg.res.classList.add("hidden");
+        if (cfg.tabs) cfg.tabs.classList.add("hidden");
+        if (cfg.toggle) {
+          cfg.toggle.classList.add("hidden");
+          cfg.toggle.classList.remove("active");
+        }
+        return;
+      }
+
+      cfg.el.classList.remove("empty-dock");
+      const isCollapsed = Boolean(state.dockCollapsed[pos]);
+      cfg.el.classList.toggle("collapsed", isCollapsed);
+      if (cfg.res) cfg.res.classList.toggle("hidden", isCollapsed);
+
+      // Single unified toggle button in a FIXED rail coordinate (same button collapses & expands!)
+      const modLabels = mods.map((k) => getModMeta(k).shortLabel).join("/");
+      if (cfg.toggle) {
+        cfg.toggle.classList.remove("hidden");
+        cfg.toggle.classList.toggle("active", !isCollapsed);
+        cfg.toggle.setAttribute("aria-pressed", String(!isCollapsed));
+        const tip = `${isCollapsed ? "展开" : "收起"}${posTitles[pos]} · ${modLabels}`;
+        cfg.toggle.title = tip;
+        cfg.toggle.setAttribute("aria-label", tip);
+      }
+
+      // Special stacked mode when Settings places Watchlist on Right alongside Inspector
+      const isRightStacked =
+        pos === "right" &&
+        state.watchlistPosition === "right" &&
+        mods.includes("watchlist") &&
+        mods.includes("orderbook") &&
+        rightWlDock &&
+        wlSec &&
+        inspSec;
+
+      if (isRightStacked) {
+        if (cfg.tabs) cfg.tabs.classList.add("hidden");
+        rightWlDock.appendChild(wlSec);
+        rightWlDock.classList.remove("hidden");
+        if (wlHRes) wlHRes.classList.remove("hidden");
+        cfg.body.appendChild(inspSec);
+      } else {
+        // Multi-module pill switcher inside this positional dock
+        if (cfg.tabs) {
+          if (mods.length > 1) {
+            const curIdx = Math.min(mods.length - 1, Number(state.dockActiveTab[pos] || 0));
+            state.dockActiveTab[pos] = curIdx;
+            cfg.tabs.classList.remove("hidden");
+            cfg.tabs.innerHTML = mods
+              .map((k, idx) => {
+                const m = getModMeta(k);
+                return `<button class="dock-tab-pill ${idx === curIdx ? "active" : ""}" data-dpos="${pos}" data-didx="${idx}">${m.icon} ${esc(m.shortLabel)}</button>`;
+              })
+              .join("");
+            cfg.tabs.querySelectorAll("[data-didx]").forEach((b) => {
+              b.onclick = () => {
+                state.dockActiveTab[pos] = Number(b.dataset.didx);
+                applyPositionalDocks();
+              };
+            });
+          } else {
+            state.dockActiveTab[pos] = 0;
+            cfg.tabs.classList.add("hidden");
+          }
+        }
+
+        const activeKey = mods[Math.min(mods.length - 1, Number(state.dockActiveTab[pos] || 0))];
+        if (activeKey === "watchlist" && wlSec) {
+          wlSec.style.height = "100%";
+          wlSec.style.flex = "1";
+          cfg.body.appendChild(wlSec);
+        } else if (["orderbook", "full_details", "ai_chat", "memo"].includes(activeKey) && inspSec) {
+          cfg.body.appendChild(inspSec);
+          const paneMap = { orderbook: "details", full_details: "full_details", ai_chat: "ai", memo: "memo" };
+          const targetPane = paneMap[activeKey] || "details";
+          state.activePane = targetPane;
+          $$("#inspector-section .insp-pane").forEach((p) => p.classList.toggle("active", p.id === `insp-${targetPane}`));
+          if (targetPane === "details") refreshRightEastmoney();
+          if (targetPane === "full_details") refreshRightFullDetails();
+        } else {
+          mountDynamicModuleInto(cfg.body, activeKey, cfg.orient, "dock");
+        }
+      }
+
+      // Apply saved positional dimensions (auto-ensure clean minimum width if Eastmoney orderbook is docked on Left)
+      if (pos === "left") {
+        const activeKey = mods[state.dockActiveTab.left || 0];
+        const minForMod = activeKey === "orderbook" || activeKey === "full_details" ? 290 : 210;
+        const baseW = Number(state.dockSizes.left || state.leftWidth || 256);
+        cfg.el.style.width = `${Math.max(minForMod, Math.min(480, baseW))}px`;
+      } else if (pos === "right") {
+        const activeKey = mods[state.dockActiveTab.right || 0];
+        const minForMod = activeKey === "watchlist" ? 250 : 280;
+        const baseW = Number(state.dockSizes.right || state.rightWidth || 324);
+        cfg.el.style.width = `${Math.max(minForMod, Math.min(540, baseW))}px`;
+      } else if (pos === "top") {
+        const activeKey = mods[state.dockActiveTab.top || 0];
+        const compactDef = activeKey === "ticker_strip" ? 32 : activeKey === "replay_console" ? 40 : 120;
+        const h = Number(state.dockSizes.top || compactDef);
+        cfg.el.style.height = `${Math.max(30, Math.min(240, activeKey === "ticker_strip" && h < 42 ? 32 : h))}px`;
+      } else if (pos === "bottom") {
+        const activeKey = mods[state.dockActiveTab.bottom || 0];
+        const compactDef = activeKey === "replay_console" ? 40 : activeKey === "ticker_strip" ? 32 : 126;
+        const h = Number(state.dockSizes.bottom || compactDef);
+        const effH = ["replay_console", "ticker_strip"].includes(activeKey) ? Math.max(36, Math.min(180, h)) : Math.max(92, Math.min(280, h < 60 ? 126 : h));
+        cfg.el.style.height = `${effH}px`;
+      }
+    });
+
+    // Keep right rail active highlight synced with right dock collapse state
+    state.leftCollapsed = Boolean(state.dockCollapsed.left);
+    state.sidebarCollapsed = Boolean(state.dockCollapsed.right);
+    $$("#right-rail .rail-icon[data-pane]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pane === state.activePane && !state.sidebarCollapsed);
+    });
+
+    updateReplayStripUI();
+    resizeAllActiveChartsSoon();
+  }
+
+  function refreshLiveModules(snap) {
+    (state.dockModuleHooks || []).forEach((h) => {
+      try {
+        h.render(snap);
+      } catch (_) {}
+    });
+    (state.centerModuleHooks || []).forEach((h) => {
+      try {
+        h.render(snap);
+      } catch (_) {}
+    });
+  }
+
+  /* ========================================================================
+     2C. MULTI-VIEW SYNCHRONIZED REPLAY CONTROLS
+     ======================================================================== */
+  function allActiveCharts() {
+    return [state.primaryChart, ...(state.subCharts || [])].filter(Boolean);
+  }
+
+  function syncAllSubChartsToPrimaryCut(broadcast = true) {
+    if (!state.primaryChart) return;
+    const cutTime = state.primaryChart.getCurrentCutTime();
+    state.barCutTime = cutTime;
+    if (cutTime) {
+      state.subCharts.forEach((c) => c.setBarReplayCutoffTime(cutTime));
+      if (broadcast) broadcastReplaySync({ action: "bar_cut", cutTime });
+    }
+  }
+
+  function handleSyncBarReplayCut(sourceChart, idx, bar) {
+    state.barCutMode = true;
+    const cutTime = bar?.raw_time || bar?.time || sourceChart.getCurrentCutTime();
+    state.barCutTime = cutTime;
+    allActiveCharts().forEach((c) => {
+      if (c !== sourceChart) c.setBarReplayCutoffTime(cutTime);
+    });
+    broadcastReplaySync({ action: "bar_cut", cutTime });
+    updateReplayStripUI();
+    refreshLiveModules(state.serverSnapshot);
+    pushToast("✂️ 多图同步剪断回放已就绪", `所有图表已同步定格在 ${cutTime || `第 ${idx + 1} 根`}，点击「步进」或「播放」逐根联播`);
+  }
+
+  function startQuickMultiBarReplay() {
+    if (!state.primaryChart || !state.primaryChart.fullCandles?.length) {
+      pushToast("请先打开超级图表视图", "当前标签页无 K 线图表可剪断");
+      return;
+    }
+    const tot = state.primaryChart.fullCandles.length;
+    const cutIdx = Math.max(10, Math.floor(tot * 0.68));
+    state.primaryChart.setBarReplayCutIndex(cutIdx);
+    const bar = state.primaryChart.fullCandles[cutIdx];
+    handleSyncBarReplayCut(state.primaryChart, cutIdx, bar);
+  }
+
+  function stepReplayForward() {
+    if (state.barCutMode && state.primaryChart) {
+      const more = state.primaryChart.stepBarReplay();
+      syncAllSubChartsToPrimaryCut(true);
+      updateReplayStripUI();
+      refreshLiveModules(state.serverSnapshot);
+      return more;
+    }
+    apiPost("/api/control", { action: "step", frames: 5 }).then(() => reloadActiveIntradayCharts(true));
+    return true;
+  }
+
+  async function toggleReplayPlayPause() {
+    if (state.barCutMode && state.primaryChart) {
+      if (state.barCutTimer) {
+        clearInterval(state.barCutTimer);
+        state.barCutTimer = null;
+      } else {
+        state.barCutTimer = setInterval(() => {
+          const more = stepReplayForward();
+          if (!more) {
+            clearInterval(state.barCutTimer);
+            state.barCutTimer = null;
+            updateReplayStripUI();
+            refreshLiveModules(state.serverSnapshot);
+          }
+        }, 550);
+      }
+      updateReplayStripUI();
+      refreshLiveModules(state.serverSnapshot);
+    } else {
+      await apiPost("/api/control", { action: "toggle_pause" });
+    }
+  }
+
+  function exitAllBarReplay(broadcast = true) {
+    if (state.barCutTimer) {
+      clearInterval(state.barCutTimer);
+      state.barCutTimer = null;
+    }
+    state.barCutMode = false;
+    state.barCutTime = "";
+    allActiveCharts().forEach((c) => c.exitBarReplay());
+    if (broadcast) broadcastReplaySync({ action: "bar_exit" });
+    updateReplayStripUI();
+    refreshLiveModules(state.serverSnapshot);
+  }
+
+  async function reloadActiveIntradayCharts(force = false) {
+    const now = Date.now();
+    if (!force && now - state.lastIntradayReloadTs < 3500) return;
+    if (state.barCutMode) return;
+    const charts = allActiveCharts().filter((c) => ["1m", "5m", "15m", "30m", "60m"].includes(c.timeframe));
+    if (!charts.length) return;
+    state.lastIntradayReloadTs = now;
+    await Promise.all(
+      charts.map(async (c) => {
+        try {
+          const payload = await apiGet(`/api/chart?code=${encodeURIComponent(c.code)}&tf=${encodeURIComponent(c.timeframe)}&limit=280`);
+          if (payload && !payload.error && !c._destroyed) {
+            c.setData(payload);
+          }
+        } catch (_) {}
+      })
+    );
   }
 
   /* ========================================================================
@@ -453,6 +1822,9 @@
       state.barCutTimer = null;
     }
     state.barCutMode = false;
+    state.barCutTime = "";
+    state.focusedChart = null;
+    state.centerModuleHooks = [];
     if (state.primaryChart) {
       state.primaryChart.destroy();
       state.primaryChart = null;
@@ -479,10 +1851,19 @@
       b.classList.toggle("active", b.dataset.tf === (tab.tf || "D"));
     });
 
-    const layInfo = LAYOUT_META[tab.layout] || LAYOUT_META.single;
-    $("#sc-layout-lbl").textContent = layInfo.name;
+    const isCustomView = String(tab.layout || "").startsWith("view:");
+    if (isCustomView) {
+      const cv = getViewById(tab.layout.slice(5));
+      $("#sc-layout-lbl").textContent = cv ? cv.shortName || cv.name : "自定义视图";
+    } else {
+      const layInfo = LAYOUT_META[tab.layout] || LAYOUT_META.single;
+      $("#sc-layout-lbl").textContent = layInfo.name;
+    }
     $$("#layout-preset-list .layout-item").forEach((el) => {
       el.classList.toggle("active", el.dataset.lid === tab.layout);
+    });
+    $$("#custom-view-pop-list .layout-item").forEach((el) => {
+      el.classList.toggle("active", `view:${el.dataset.cvid}` === tab.layout);
     });
   }
 
@@ -492,11 +1873,18 @@
         skinId: state.skinId,
         chartType: state.chartType,
         indicators: state.indicators,
+        onHoverBar: (ctx) => updateShortlistWindow(ctx),
         onAskSegmentAI: handleSegmentAskAI,
-        onBarReplayCut: (idx) => {
-          state.barCutMode = true;
-          updateReplayStripUI();
-          pushToast("K 线剪断回放已就绪", `已回退至第 ${idx + 1} 根 K 线，可点击下方「步进」或「播放」逐根复盘`, "");
+        onQuickAlertPrice: (px) => {
+          openCustomAlertModal();
+          setTimeout(() => {
+            const valInp = $("#ca-val");
+            if (valInp && px > 0) valInp.value = Number(px).toFixed(2);
+          }, 30);
+        },
+        onBarReplayCut: (idx, bar) => {
+          const srcChart = state.focusedChart || state.primaryChart;
+          if (srcChart) handleSyncBarReplayCut(srcChart, idx, bar);
         },
         onToolDone: () => {
           $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => {
@@ -543,6 +1931,162 @@
     chart.setCompare(d.name || "沪深300", d.candles || []);
   }
 
+  async function mountCustomViewCenter(host, view, tab) {
+    const grid = view.center?.grid || "1x1";
+    const panes = view.center?.panes?.length
+      ? view.center.panes
+      : [{ id: "p0", module: "chart_kline", code: "FOLLOW", tf: tab.tf || "D" }];
+    const baseCode = tab.code || state.selectedCode;
+
+    // Single full-bleed linked K-line pane: keep classic spacious full-bleed SuperChart
+    if (grid === "1x1" && panes.length === 1 && panes[0].module === "chart_kline" && panes[0].code === "FOLLOW") {
+      const paneTf = tab.tf || panes[0].tf || "D";
+      host.innerHTML = `<div id="sc-single-pane" style="width:100%;height:100%;"></div>`;
+      const chart = new window.SuperChart(host.querySelector("#sc-single-pane"), makeChartOptions({ timeframe: paneTf }));
+      state.primaryChart = chart;
+      state.focusedChart = chart;
+      const payload = await apiGet(`/api/chart?code=${encodeURIComponent(baseCode)}&tf=${encodeURIComponent(paneTf)}&limit=420`);
+      chart.setData(payload);
+      chart.setAlertLines(extractAlertLinesForCode(baseCode));
+      chart.setScaleMode(state.scaleMode);
+      await applyCompareIfActive(chart);
+      return;
+    }
+
+    const TF_OPTS = [
+      { v: "1m", l: "分时" },
+      { v: "5m", l: "5分" },
+      { v: "15m", l: "15分" },
+      { v: "30m", l: "30分" },
+      { v: "60m", l: "1小时" },
+      { v: "D", l: "日线" },
+      { v: "W", l: "周线" },
+    ];
+    const symList = [{ code: "FOLLOW", name: "🔗 跟随主标的" }];
+    const seen = new Set(["FOLLOW"]);
+    state.quoteMap.forEach((q, c) => {
+      if (!seen.has(c)) {
+        seen.add(c);
+        symList.push({ code: c, name: `${q.name || c} (${c.split(".")[0]})` });
+      }
+    });
+
+    host.innerHTML = `<div class="cv-grid cv-grid-${esc(grid)}" id="cv-grid-root"></div>`;
+    const gridEl = host.querySelector("#cv-grid-root");
+    const chartJobs = [];
+
+    panes.forEach((pane, idx) => {
+      const meta = getModMeta(pane.module);
+      const isChart = Boolean(meta.isChart);
+      const paneCode = pane.code && pane.code !== "FOLLOW" ? pane.code : baseCode;
+      const paneTf = pane.tf || meta.defaultTf || tab.tf || "D";
+      const paneEl = document.createElement("div");
+      paneEl.className = "cv-pane";
+      paneEl.dataset.paneIdx = String(idx);
+      const nm = state.quoteMap.get(paneCode)?.name || paneCode;
+
+      paneEl.innerHTML = `
+        <div class="cv-pane-hdr">
+          <div class="cv-pane-title">
+            <span>${meta.icon}</span>
+            <span>${esc(isChart ? `${nm} (${paneCode.split(".")[0]})` : meta.label)}</span>
+            ${isChart ? `<span class="mini-tag" style="font-size:10px;">${esc(paneTf === "1m" ? "分时" : paneTf)}</span>` : ""}
+          </div>
+          <div class="cv-pane-ctrls">
+            ${
+              isChart
+                ? `<select class="cv-mini-sel" data-psym="${idx}" title="切换该格位标的">
+                    ${symList.map((s) => `<option value="${esc(s.code)}" ${(pane.code || "FOLLOW") === s.code ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+                  </select>
+                  <select class="cv-mini-sel" data-ptf="${idx}" title="切换该格位周期">
+                    ${TF_OPTS.map((t) => `<option value="${t.v}" ${paneTf === t.v ? "selected" : ""}>${t.l}</option>`).join("")}
+                  </select>`
+                : ""
+            }
+          </div>
+        </div>
+        <div class="cv-pane-body"></div>
+      `;
+      gridEl.appendChild(paneEl);
+      const bodyEl = paneEl.querySelector(".cv-pane-body");
+
+      if (isChart) {
+        const chart = new window.SuperChart(
+          bodyEl,
+          makeChartOptions({
+            timeframe: paneTf,
+            compact: panes.length > 2,
+            indicators: panes.length > 2 ? { ...state.indicators, macd: false, rsi: false } : state.indicators,
+            onBarReplayCut: (cIdx, bar) => handleSyncBarReplayCut(chart, cIdx, bar),
+            onFocusPane: () => {
+              state.focusedChart = chart;
+              gridEl.querySelectorAll(".cv-pane").forEach((x) => x.classList.toggle("is-focused", x === paneEl));
+            },
+          })
+        );
+        chart._paneMeta = { pane, idx, followGlobal: !pane.code || pane.code === "FOLLOW" };
+        paneEl.addEventListener("pointerdown", () => {
+          state.focusedChart = chart;
+          gridEl.querySelectorAll(".cv-pane").forEach((x) => x.classList.toggle("is-focused", x === paneEl));
+        });
+        if (!state.primaryChart) {
+          state.primaryChart = chart;
+          state.focusedChart = chart;
+          paneEl.classList.add("is-focused");
+        } else {
+          state.subCharts.push(chart);
+        }
+
+        const symSel = paneEl.querySelector(`[data-psym="${idx}"]`);
+        const tfSel = paneEl.querySelector(`[data-ptf="${idx}"]`);
+        const reloadThisPane = async () => {
+          const nextSym = pane.code && pane.code !== "FOLLOW" ? pane.code : state.selectedCode;
+          const nextTf = pane.tf || "D";
+          const pl = await apiGet(`/api/chart?code=${encodeURIComponent(nextSym)}&tf=${encodeURIComponent(nextTf)}&limit=320`);
+          if (!chart._destroyed) {
+            chart.timeframe = nextTf;
+            chart.setData(pl);
+            const titleSp = paneEl.querySelector(".cv-pane-title");
+            if (titleSp) {
+              const nn = pl.name || state.quoteMap.get(nextSym)?.name || nextSym;
+              titleSp.innerHTML = `<span>${meta.icon}</span><span>${esc(nn)} (${esc(nextSym.split(".")[0])})</span><span class="mini-tag" style="font-size:10px;">${esc(nextTf === "1m" ? "分时" : nextTf)}</span>`;
+            }
+            if (state.barCutMode && state.barCutTime) chart.setBarReplayCutoffTime(state.barCutTime);
+          }
+        };
+        if (symSel) {
+          symSel.onchange = (e) => {
+            pane.code = e.target.value;
+            chart._paneMeta.followGlobal = pane.code === "FOLLOW";
+            reloadThisPane();
+          };
+        }
+        if (tfSel) {
+          tfSel.onchange = (e) => {
+            pane.tf = e.target.value;
+            reloadThisPane();
+          };
+        }
+
+        chartJobs.push(
+          apiGet(`/api/chart?code=${encodeURIComponent(paneCode)}&tf=${encodeURIComponent(paneTf)}&limit=320`).then((pl) => {
+            if (!chart._destroyed) {
+              chart.setData(pl);
+              if (chart === state.primaryChart) {
+                chart.setAlertLines(extractAlertLinesForCode(paneCode));
+                chart.setScaleMode(state.scaleMode);
+              }
+            }
+          })
+        );
+      } else {
+        mountDynamicModuleInto(bodyEl, pane.module, "vertical", "center");
+      }
+    });
+
+    await Promise.all(chartJobs);
+  }
+
   async function mountSuperchartLayout(tab) {
     destroyActiveCharts();
     const host = $("#sc-layout-host");
@@ -550,6 +2094,18 @@
     const layout = tab.layout || "single";
     const code = tab.code || state.selectedCode;
     const tf = tab.tf || "D";
+
+    if (String(layout).startsWith("view:")) {
+      const vid = layout.slice(5);
+      const view = getViewById(vid);
+      if (view && view.id !== state.activeViewId) {
+        state.activeViewId = view.id;
+        savePrefs({ activeViewId: view.id });
+        applyPositionalDocks();
+      }
+      await mountCustomViewCenter(host, view, tab);
+      return;
+    }
 
     if (layout === "single") {
       host.innerHTML = `<div id="sc-single-pane" style="width:100%;height:100%;"></div>`;
@@ -885,64 +2441,263 @@
   }
 
   /* ========================================================================
-     4. PERSISTENT WATCHLIST & SYMBOL SELECTION (右侧常驻自选表与详情)
+     4. PERSISTENT WATCHLIST (FILTERING, SORTABLE CONFIGURABLE COLUMNS & SELECTION)
      ======================================================================== */
+  function fmtWlCompactAmt(amt) {
+    const a = Number(amt || 0);
+    if (a <= 0) return "--";
+    if (a >= 1e8) return `${(a / 1e8).toFixed(1)}亿`;
+    if (a >= 1e4) return `${(a / 1e4).toFixed(0)}万`;
+    return `${a.toFixed(0)}`;
+  }
+
+  function renderWatchlistColCell(it, colKey) {
+    const pct = Number(it.change_pct || 0);
+    const chg = Number(it.change || 0);
+    const cls = pct > 0 ? "up" : pct < 0 ? "dn" : "muted";
+    const pxDigits = Number(it.latest || 0) < 5 ? 3 : 2;
+    switch (colKey) {
+      case "latest":
+        return `<span class="wl-val num" style="font-weight:600;">${Number(it.latest || 0).toFixed(pxDigits)}</span>`;
+      case "change":
+        return `<span class="wl-val num ${cls}">${chg > 0 ? "+" : ""}${chg.toFixed(2)}</span>`;
+      case "change_pct":
+        return `<span class="wl-val num ${cls}" style="font-weight:600;">${pct > 0 ? "+" : ""}${pct.toFixed(2)}%</span>`;
+      case "industry":
+        return `<span class="wl-val muted" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;" title="${esc(it.industry || it.board || "")}">${esc(it.industry || it.board || "--")}</span>`;
+      case "turnover_ratio":
+        return `<span class="wl-val num">${Number(it.turnover_ratio || 0) > 0 ? `${Number(it.turnover_ratio).toFixed(2)}%` : "--"}</span>`;
+      case "vol_ratio": {
+        const vr = Number(it.vol_ratio || 0);
+        return `<span class="wl-val num ${vr >= 1.5 ? "up" : ""}">${vr > 0 ? vr.toFixed(2) : "--"}</span>`;
+      }
+      case "amount":
+        return `<span class="wl-val num">${fmtWlCompactAmt(it.amount)}</span>`;
+      case "amplitude_pct":
+        return `<span class="wl-val num">${Number(it.amplitude_pct || 0) > 0 ? `${Number(it.amplitude_pct).toFixed(2)}%` : "--"}</span>`;
+      case "market_cap_yi": {
+        const cap = Number(it.market_cap_yi || 0);
+        return `<span class="wl-val num">${cap > 0 ? (cap >= 10000 ? `${(cap / 10000).toFixed(1)}万亿` : `${cap.toFixed(0)}亿`) : "--"}</span>`;
+      }
+      case "pe_ttm": {
+        const peTtm = Number(it.pe_ttm || 0);
+        const peDyn = Number(it.pe_dynamic || (peTtm > 0 ? peTtm * 0.915 : 0));
+        const peSta = Number(it.pe_static || (peTtm > 0 ? peTtm * 1.075 : 0));
+        if (peTtm <= 0) return `<span class="wl-val num muted">--</span>`;
+        return `<span class="wl-val num pe-hover-trigger" tabindex="0" data-pe-name="${esc(it.name || it.code)}" data-pe-dyn="${peDyn.toFixed(2)}" data-pe-static="${peSta.toFixed(2)}" data-pe-ttm="${peTtm.toFixed(2)}">${peTtm.toFixed(1)}</span>`;
+      }
+      case "pb_mrq":
+        return `<span class="wl-val num">${Number(it.pb_mrq || 0) > 0 ? Number(it.pb_mrq).toFixed(2) : "--"}</span>`;
+      case "roe_ttm":
+        return `<span class="wl-val num">${Number(it.roe_ttm || 0) > 0 ? `${Number(it.roe_ttm).toFixed(1)}%` : "--"}</span>`;
+      default:
+        return `<span class="wl-val muted">--</span>`;
+    }
+  }
+
+  function itemMatchesWlFilter(it, flt) {
+    if (flt.text) {
+      const q = flt.text.toUpperCase();
+      const hay = `${it.code || ""} ${it.name || ""} ${it.industry || ""} ${it.sub_industry || ""} ${it.board || ""}`.toUpperCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (flt.board && flt.board !== "ALL" && (it.board || "") !== flt.board) return false;
+    if (flt.industry && flt.industry !== "ALL" && (it.industry || "") !== flt.industry) return false;
+
+    const pct = Number(it.change_pct || 0);
+    if (flt.pct === "UP" && !(pct > 0)) return false;
+    if (flt.pct === "STRONG" && !(pct >= 3)) return false;
+    if (flt.pct === "DOWN" && !(pct < 0)) return false;
+    if (flt.pct === "DEEP_DOWN" && !(pct <= -2)) return false;
+
+    if (flt.metric === "TURN_ACTIVE" && !(Number(it.turnover_ratio || 0) >= 3)) return false;
+    if (flt.metric === "VOL_SURGE" && !(Number(it.vol_ratio || 0) >= 1.5)) return false;
+    if (flt.metric === "CAP_MEGA" && !(Number(it.market_cap_yi || 0) >= 1000)) return false;
+    if (flt.metric === "CAP_MID") {
+      const cap = Number(it.market_cap_yi || 0);
+      if (!(cap >= 100 && cap < 1000)) return false;
+    }
+    if (flt.metric === "LOW_PE") {
+      const pe = Number(it.pe_ttm || 0);
+      if (!(pe > 0 && pe <= 25)) return false;
+    }
+    if (flt.metric === "HIGH_ROE" && !(Number(it.roe_ttm || 0) >= 15)) return false;
+    return true;
+  }
+
+  function countActiveWlFilters() {
+    const f = state.wlFilter;
+    let n = 0;
+    if (f.board !== "ALL") n++;
+    if (f.industry !== "ALL") n++;
+    if (f.pct !== "ALL") n++;
+    if (f.metric !== "ALL") n++;
+    return n;
+  }
+
+  function getActiveWlColumns() {
+    const valid = new Set(WATCHLIST_COLUMNS_CATALOG.map((c) => c.key));
+    const cols = (state.watchlistColumns || DEFAULT_WATCHLIST_COLUMNS).filter((k) => valid.has(k));
+    return cols.length ? cols : DEFAULT_WATCHLIST_COLUMNS.slice();
+  }
+
+  function syncWatchlistColumnGrid() {
+    const cols = getActiveWlColumns();
+    const byKey = new Map(WATCHLIST_COLUMNS_CATALOG.map((c) => [c.key, c]));
+    const vp = $(".wl-table-viewport");
+    const hdr = $("#wl-col-hdr");
+    if (!vp || !hdr) return;
+
+    const colTracks = cols.map((k) => {
+      const meta = byKey.get(k);
+      return `minmax(${meta?.minW || 46}px, ${k === "industry" ? "0.95fr" : "0.75fr"})`;
+    });
+    const gridTemplate = `minmax(72px, 1.24fr) ${colTracks.join(" ")}`;
+    const minTotalW = 84 + cols.reduce((s, k) => s + (byKey.get(k)?.minW || 46) + 5, 0);
+    vp.style.setProperty("--wl-cols", gridTemplate);
+    vp.style.setProperty("--wl-minw", cols.length > 3 ? `${minTotalW}px` : "100%");
+
+    const sortBy = state.wlFilter.sortBy;
+    const sortDir = state.wlFilter.sortDir;
+    const sortArrow = (k) => (sortBy === k ? (sortDir === "asc" ? "▲" : "▼") : "");
+
+    hdr.innerHTML = `
+      <button class="wl-col-btn left ${sortBy === "name" ? "sorted" : ""}" data-wlsort="name">商品 ${sortArrow("name")}</button>
+      ${cols
+        .map((k) => {
+          const meta = byKey.get(k);
+          return `<button class="wl-col-btn num ${sortBy === k ? "sorted" : ""}" data-wlsort="${k}" title="点击按「${esc(meta?.label || k)}」排序">${esc(meta?.label || k)} ${sortArrow(k)}</button>`;
+        })
+        .join("")}
+    `;
+
+    hdr.querySelectorAll("[data-wlsort]").forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.wlsort;
+        if (state.wlFilter.sortBy === k) {
+          if (state.wlFilter.sortDir === "desc") state.wlFilter.sortDir = "asc";
+          else state.wlFilter.sortBy = "";
+        } else {
+          state.wlFilter.sortBy = k;
+          state.wlFilter.sortDir = "desc";
+        }
+        renderWatchlist(state.watchlistGroups);
+      };
+    });
+  }
+
   function renderWatchlist(groups) {
     state.watchlistGroups = groups || [];
     const scroll = $("#wl-scroll");
     if (!scroll) return;
+    syncWatchlistColumnGrid();
 
+    const cols = getActiveWlColumns();
+    const flt = state.wlFilter;
+    const activeFltCnt = countActiveWlFilters();
+    const hasAnyFilter = Boolean(flt.text.trim()) || activeFltCnt > 0;
+
+    // Collect all items and unique industries for dropdown
     let totalCount = 0;
-    const html = state.watchlistGroups
-      .map((grp) => {
-        const items = grp.items || [];
-        totalCount += items.length;
-        items.forEach((it) => state.quoteMap.set(it.code, it));
-        const isCol = state.collapsedGroups.has(grp.key);
-        return `
-          <div class="wl-group">
-            <div class="wl-group-hdr" data-gkey="${esc(grp.key)}">
-              <span>${isCol ? "▸" : "▾"}</span>
-              <span>${esc(grp.label)}</span>
-              <span class="muted num" style="margin-left:auto;">${items.length}</span>
+    const industries = new Set();
+    const allFlat = [];
+    state.watchlistGroups.forEach((grp) => {
+      (grp.items || []).forEach((it) => {
+        totalCount++;
+        state.quoteMap.set(it.code, it);
+        if (it.industry && it.industry !== "--") industries.add(it.industry);
+        allFlat.push({ ...it, _groupKey: grp.key, _groupLabel: grp.label });
+      });
+    });
+
+    // Populate industry select lazily without disturbing active selection
+    const indSel = $("#wl-flt-industry");
+    if (indSel && document.activeElement !== indSel) {
+      const sortedInd = Array.from(industries).sort((a, b) => a.localeCompare(b, "zh-CN"));
+      const sig = sortedInd.join("|");
+      if (indSel.dataset.sig !== sig) {
+        indSel.dataset.sig = sig;
+        const curVal = flt.industry;
+        indSel.innerHTML = `<option value="ALL">全部行业 (${sortedInd.length})</option>` +
+          sortedInd.map((nm) => `<option value="${esc(nm)}">${esc(nm)}</option>`).join("");
+        indSel.value = sortedInd.includes(curVal) ? curVal : "ALL";
+      }
+    }
+
+    // Update filter badge
+    const badge = $("#wl-filter-badge");
+    const fltBtn = $("#btn-wl-filter-toggle");
+    if (badge) {
+      badge.textContent = String(activeFltCnt);
+      badge.classList.toggle("hidden", activeFltCnt === 0);
+    }
+    if (fltBtn) fltBtn.classList.toggle("active", state.wlFilterDrawerOpen || activeFltCnt > 0);
+
+    const renderRow = (it) => {
+      const fl = it.flash_dir > 0 ? "flash-up" : it.flash_dir < 0 ? "flash-dn" : "";
+      return `
+        <div class="wl-row ${it.code === state.selectedCode ? "selected" : ""} ${fl}" data-wcode="${esc(it.code)}">
+          <div class="wl-sym-cell">
+            <span class="sym-badge-mini" style="background:${avatarColor(it.code)};">${esc(avatarChar(it.name, it.code))}</span>
+            <div style="overflow:hidden;">
+              <div class="wl-sym-txt">${esc(it.name)}</div>
+              <div class="muted num" style="font-size:10px;">${esc(it.code.split(".")[0])}</div>
             </div>
-            ${
-              isCol
-                ? ""
-                : items
-                    .map((it) => {
-                      const pct = Number(it.change_pct || 0);
-                      const chg = Number(it.change || 0);
-                      const cls = pct > 0 ? "up" : pct < 0 ? "dn" : "muted";
-                      const fl = it.flash_dir > 0 ? "flash-up" : it.flash_dir < 0 ? "flash-dn" : "";
-                      const pxDigits = Number(it.latest || 0) < 5 ? 3 : 2;
-                      return `
-                        <div class="wl-row ${it.code === state.selectedCode ? "selected" : ""} ${fl}" data-wcode="${esc(it.code)}">
-                          <div class="wl-sym-cell">
-                            <span class="sym-badge-mini" style="background:${avatarColor(it.code)};">${esc(avatarChar(it.name, it.code))}</span>
-                            <div style="overflow:hidden;">
-                              <div class="wl-sym-txt">${esc(it.name)}</div>
-                              <div class="muted num" style="font-size:10px;">${esc(it.code.split(".")[0])}</div>
-                            </div>
-                          </div>
-                          <span class="wl-val num" style="color:#fff;font-weight:500;">${Number(it.latest || 0).toFixed(pxDigits)}</span>
-                          <span class="wl-val num ${cls}">${chg > 0 ? "+" : ""}${chg.toFixed(2)}</span>
-                          <span class="wl-val num ${cls}" style="font-weight:600;">${pct > 0 ? "+" : ""}${pct.toFixed(2)}%</span>
-                          <button class="wl-del-btn" data-wdel="${esc(it.code)}" title="移出自选">×</button>
-                        </div>
-                      `;
-                    })
-                    .join("")
-            }
           </div>
-        `;
-      })
-      .join("");
+          ${cols.map((k) => renderWatchlistColCell(it, k)).join("")}
+          <button class="wl-del-btn" data-wdel="${esc(it.code)}" title="移出自选">×</button>
+        </div>
+      `;
+    };
+
+    let matchedCount = 0;
+    let html = "";
+    if (flt.sortBy) {
+      const filtered = allFlat.filter((it) => itemMatchesWlFilter(it, flt));
+      matchedCount = filtered.length;
+      const dir = flt.sortDir === "asc" ? 1 : -1;
+      const key = flt.sortBy;
+      filtered.sort((a, b) => {
+        if (key === "name" || key === "industry") {
+          return String(a[key] || "").localeCompare(String(b[key] || ""), "zh-CN") * dir;
+        }
+        return (Number(a[key] || 0) - Number(b[key] || 0)) * dir;
+      });
+      html = filtered.length
+        ? filtered.map(renderRow).join("")
+        : `<div class="muted" style="padding:20px 10px;text-align:center;font-size:11.5px;">无符合当前筛选条件的自选标的</div>`;
+    } else {
+      html = state.watchlistGroups
+        .map((grp) => {
+          const items = (grp.items || []).filter((it) => itemMatchesWlFilter(it, flt));
+          matchedCount += items.length;
+          if (hasAnyFilter && !items.length) return "";
+          const isCol = !hasAnyFilter && state.collapsedGroups.has(grp.key);
+          return `
+            <div class="wl-group">
+              <div class="wl-group-hdr" data-gkey="${esc(grp.key)}">
+                <span>${isCol ? "▸" : "▾"}</span>
+                <span>${esc(grp.label)}</span>
+                <span class="muted num" style="margin-left:auto;">${items.length}</span>
+              </div>
+              ${isCol ? "" : items.map(renderRow).join("")}
+            </div>
+          `;
+        })
+        .join("");
+      if (!html.trim()) {
+        html = `<div class="muted" style="padding:20px 10px;text-align:center;font-size:11.5px;">无符合当前筛选条件的自选标的</div>`;
+      }
+    }
 
     const prevTop = scroll.scrollTop;
     scroll.innerHTML = html;
     scroll.scrollTop = prevTop;
-    $("#wl-count-badge").textContent = String(totalCount);
+    $("#wl-count-badge").textContent = hasAnyFilter ? `${matchedCount}/${totalCount}` : String(totalCount);
+    const sumEl = $("#wl-flt-summary-txt");
+    if (sumEl) {
+      sumEl.textContent = hasAnyFilter ? `已匹配 ${matchedCount} / ${totalCount} 只` : `共 ${totalCount} 只自选`;
+    }
 
     scroll.querySelectorAll(".wl-group-hdr").forEach((hdr) => {
       hdr.onclick = () => {
@@ -956,6 +2711,7 @@
     scroll.querySelectorAll(".wl-row").forEach((row) => {
       row.onclick = (e) => {
         if (e.target.closest(".wl-del-btn")) return;
+        state.lastFocusArea = "watchlist";
         selectSymbol(row.dataset.wcode);
       };
     });
@@ -974,7 +2730,70 @@
     if (!c) return;
     const res = await apiPost("/api/watchlist", { action: "add", code: c });
     if (res.groups) renderWatchlist(res.groups);
-    pushToast("已加入常驻自选表", `${res.item?.name || c} (${c}) 已添加至右侧自选`, c);
+    refreshRightEastmoney();
+    pushToast("已加入常驻自选表", `${res.item?.name || c} (${c}) 已添加至自选列表`, c);
+  }
+
+  function isInWatchlist(code) {
+    const c = String(code || "").toUpperCase();
+    return (state.watchlistGroups || []).some((g) => (g.items || []).some((it) => it.code === c));
+  }
+
+  async function toggleWatchlistSymbol(code, currentlyIn) {
+    const c = String(code || "").trim().toUpperCase();
+    if (!c) return;
+    const res = await apiPost("/api/watchlist", { action: currentlyIn ? "remove" : "add", code: c });
+    if (res.groups) renderWatchlist(res.groups);
+    refreshRightEastmoney();
+    pushToast(currentlyIn ? "已移出自选" : "已加入自选", `${state.quoteMap.get(c)?.name || c} (${c})`, c);
+  }
+
+  function stepWatchlistSymbol(delta) {
+    const flat = [];
+    (state.watchlistGroups || []).forEach((g) => (g.items || []).forEach((it) => flat.push(it.code)));
+    if (!flat.length) return;
+    const idx = flat.indexOf(state.selectedCode);
+    const nextIdx = idx < 0 ? 0 : (idx + delta + flat.length) % flat.length;
+    selectSymbol(flat[nextIdx]);
+  }
+
+  function refreshRightEastmoney(ovOverride = null) {
+    const ov = ovOverride || state.overviewCache.get(state.selectedCode);
+    const emBox = $("#insp-details");
+    if (!ov || !emBox) return;
+    window.QTViews.renderEastmoneyPanel(
+      emBox,
+      ov,
+      state.serverSnapshot,
+      {
+        orderbookLevels: state.orderbookLevels,
+        inWatchlist: isInWatchlist(ov.code),
+      },
+      {
+        stepSymbol: (d) => stepWatchlistSymbol(d),
+        toggleWatchlist: (c, cur) => toggleWatchlistSymbol(c, cur),
+        openAlertModal: () => openCustomAlertModal(),
+        openSubPage: (tp, sym, sub) => openSubPageTab(tp, sym, sub),
+        openPane: (pane) => switchInspectorPane(pane),
+        selectSymbol: (sym) => selectSymbol(sym),
+        onToggleOrderbookLevels: (lv) => {
+          state.orderbookLevels = lv;
+          savePrefs({ orderbookLevels: lv });
+          refreshRightEastmoney(ov);
+        },
+      }
+    );
+  }
+
+  function refreshRightFullDetails(ovOverride = null) {
+    const ov = ovOverride || state.overviewCache.get(state.selectedCode);
+    const fullBox = $("#insp-full_details");
+    if (!ov || !fullBox) return;
+    window.QTViews.renderStockDetails(fullBox, ov, {
+      openSubPage: (tp, sym, sub) => openSubPageTab(tp, sym, sub),
+      openPane: (pane) => switchInspectorPane(pane),
+      selectSymbol: (sym) => selectSymbol(sym),
+    });
   }
 
   async function selectSymbol(code, opts = {}) {
@@ -988,7 +2807,7 @@
     // Highlight watchlist immediately
     $$("#wl-scroll .wl-row").forEach((r) => r.classList.toggle("selected", r.dataset.wcode === c));
 
-    // Load right-sidebar Stock Details
+    // Load right-sidebar Eastmoney Orderbook & Full Details
     loadRightStockDetails(c);
 
     if (opts.skipStageReload) return;
@@ -1001,7 +2820,6 @@
       renderBrowserTabs();
       syncSuperchartToolbar(tab);
       if (tab.layout === "radar" || tab.layout === "sector_rotation") {
-        // Switch back to single or refresh main
         tab.layout = "single";
         syncSuperchartToolbar(tab);
       }
@@ -1021,11 +2839,10 @@
       state.selectedName = ov.name || code;
       if (ov.quote) state.quoteMap.set(code, { ...state.quoteMap.get(code), ...ov.quote, code, name: ov.name });
 
-      window.QTViews.renderStockDetails($("#insp-details"), ov, {
-        openSubPage: (tp, sym, sub) => openSubPageTab(tp, sym, sub),
-        openPane: (pane) => switchInspectorPane(pane),
-        selectSymbol: (sym) => selectSymbol(sym),
-      });
+      refreshRightEastmoney(ov);
+      if (state.activePane === "full_details") {
+        refreshRightFullDetails(ov);
+      }
 
       // Populate Memo form for selected symbol
       const note = ov.note || {};
@@ -1037,23 +2854,30 @@
       if (state.primaryChart && state.primaryChart.code === code) {
         state.primaryChart.setAlertLines(extractAlertLinesForCode(code));
       }
+      // Refresh shortlist window in case float_shares became available for turnover calc
+      if (state.lastHoverBarCtx && state.lastHoverBarCtx.code === code) {
+        updateShortlistWindow(state.lastHoverBarCtx);
+      }
     } catch (_) {}
   }
 
   /* ========================================================================
-     5. INSPECTOR PANES: AI SEGMENT CHAT, ALERTS, ORDERBOOK & MEMO
+     5. INSPECTOR PANES: EASTMONEY ORDERBOOK, FULL DETAILS, AI, ALERTS & MEMO
      ======================================================================== */
   function switchInspectorPane(pane) {
-    const rs = $("#right-sidebar");
-    if (state.activePane === pane && !state.sidebarCollapsed) {
-      // Toggle collapse when clicking already active rail icon
-    } else {
+    if (state.activePane === pane && !state.dockCollapsed.right) {
+      // keep open
+    } else if (state.dockCollapsed.right) {
+      state.dockCollapsed.right = false;
       state.sidebarCollapsed = false;
-      rs.classList.remove("collapsed");
+      savePrefs({ dockCollapsed: state.dockCollapsed });
+      applyPositionalDocks();
     }
     state.activePane = pane;
-    $$("#right-rail .rail-icon[data-pane]").forEach((b) => b.classList.toggle("active", b.dataset.pane === pane && !state.sidebarCollapsed));
+    $$("#right-rail .rail-icon[data-pane]").forEach((b) => b.classList.toggle("active", b.dataset.pane === pane && !state.dockCollapsed.right));
     $$("#inspector-section .insp-pane").forEach((p) => p.classList.toggle("active", p.id === `insp-${pane}`));
+    if (pane === "details") refreshRightEastmoney();
+    if (pane === "full_details") refreshRightFullDetails();
     if (pane === "alerts") renderInspectorAlerts();
     if (pane === "orderbook") renderOrderbookPane();
   }
@@ -1214,17 +3038,36 @@
         ? rules
             .map(
               (r) => `
-          <div style="padding:10px 12px;border-bottom:1px solid #181c26;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <div>
-              <div style="font-weight:600;color:#fff;font-size:12.5px;">${esc(r.name || r.code)} <span class="muted num">${esc(r.code)}</span></div>
-              <div style="font-size:12px;color:#93c5fd;margin-top:2px;">${esc(r.text)}</div>
-              ${r.note ? `<div class="muted" style="font-size:11px;">${esc(r.note)}</div>` : ""}
+          <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:8px;opacity:${r.enabled ? 1 : 0.55};">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:600;color:var(--text-bright);font-size:12.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                ${r.rule_type === "blocks" ? `<span class="mini-tag" style="background:rgba(139,92,246,0.2);color:#c4b5fd;">🧱 积木</span>` : ""}
+                <span>${esc(r.name || r.code)}</span>
+                <span class="muted num" style="font-size:11px;">${esc(r.code)}</span>
+              </div>
+              <div style="font-size:11.5px;color:#60a5fa;margin-top:3px;line-height:1.45;word-break:break-word;">${esc(r.text)}</div>
+              ${r.note ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(r.note)}</div>` : ""}
             </div>
-            <button class="tv-btn ghost xs" data-delrule="${r.id}">删除</button>
+            <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0;">
+              ${r.rule_type === "blocks" ? `<button class="tv-btn ghost xs" data-editrule="${r.id}">编辑</button>` : ""}
+              <button class="tv-btn ghost xs" data-togrule="${r.id}" data-en="${r.enabled ? "1" : "0"}">${r.enabled ? "暂停" : "启用"}</button>
+              <button class="tv-btn ghost xs" data-delrule="${r.id}">删除</button>
+            </div>
           </div>`
             )
             .join("")
-        : `<div class="muted pad-12">暂无自定义条件规则，点击右上角「+ 新建」创建均线/布林/价位警报</div>`;
+        : `<div class="muted pad-12">暂无自定义条件规则，点击右上角「🧱 积木画布」编排高自由度报警逻辑，或点「+ 快捷」创建价位警报</div>`;
+      box.querySelectorAll("[data-editrule]").forEach((b) => {
+        b.onclick = () => openAlertStudioTab(Number(b.dataset.editrule));
+      });
+      box.querySelectorAll("[data-togrule]").forEach((b) => {
+        b.onclick = async () => {
+          const nextEn = b.dataset.en !== "1";
+          const res = await apiPost("/api/custom-alerts/toggle", { id: Number(b.dataset.togrule), enabled: nextEn });
+          if (res.rules && state.serverSnapshot) state.serverSnapshot.custom_alerts = res.rules;
+          renderInspectorAlerts();
+        };
+      });
       box.querySelectorAll("[data-delrule]").forEach((b) => {
         b.onclick = async () => {
           await apiPost("/api/custom-alerts/delete", { id: Number(b.dataset.delrule) });
@@ -1242,14 +3085,16 @@
      ======================================================================== */
   function updateReplayStripUI() {
     const strip = $("#sc-replay-strip");
+    if (!strip) return;
     const snap = state.serverSnapshot;
     const isServerReplay = snap?.mode === "replay";
-    const show = isServerReplay || state.barCutMode;
+    // Avoid duplicating replay strip when Replay Console is already docked visibly
+    const show = (isServerReplay || state.barCutMode) && !hasActiveReplayConsole();
     strip.classList.toggle("hidden", !show);
     if (!show) return;
 
     if (state.barCutMode && state.primaryChart) {
-      $("#rp-mode-tag").textContent = "K线剪断";
+      $("#rp-mode-tag").textContent = "多图剪断";
       $("#rp-intraday-seeks").classList.add("hidden");
       $("#rp-exit-bar-btn").classList.remove("hidden");
       $("#rp-play-btn").textContent = state.barCutTimer ? "⏸ 暂停" : "▶ 自动步进";
@@ -1272,6 +3117,10 @@
 
   function applySnapshot(snap) {
     if (!snap) return;
+    const prevFrame = state.lastReplayFrameIdx;
+    const curFrame = Number(snap.frame_idx || 0);
+    const frameJumped = prevFrame >= 0 && (curFrame < prevFrame || Math.abs(curFrame - prevFrame) > 18);
+    state.lastReplayFrameIdx = curFrame;
     state.serverSnapshot = snap;
 
     // Top Chrome Feed Status & Shared GPT OAuth Pool Pill
@@ -1301,17 +3150,24 @@
         chgEl.className = `sd-chg num ${p > 0 ? "up" : p < 0 ? "dn" : "muted"}`;
         chgEl.textContent = `${c >= 0 ? "+" : ""}${c.toFixed(2)} (${p > 0 ? "+" : ""}${p.toFixed(2)}%)`;
       }
-      // Update active SuperChart last bar live price smoothly
-      if (state.primaryChart && state.primaryChart.code === state.selectedCode && !state.barCutMode && state.primaryChart.rawCandles.length) {
-        const lastBar = state.primaryChart.rawCandles[state.primaryChart.rawCandles.length - 1];
-        if (state.primaryChart.timeframe === "D" && Number(selQ.latest) > 0) {
-          lastBar.close = Number(selQ.latest);
+    }
+
+    // Live-update ALL active charts across multi-view replay (primaryChart + every subChart!)
+    if (!state.barCutMode) {
+      allActiveCharts().forEach((chart) => {
+        const cq = state.quoteMap.get(chart.code);
+        if (cq && Number(cq.latest) > 0 && chart.rawCandles.length) {
+          const lastBar = chart.rawCandles[chart.rawCandles.length - 1];
+          lastBar.close = Number(cq.latest);
           lastBar.high = Math.max(lastBar.high, lastBar.close);
           lastBar.low = Math.min(lastBar.low, lastBar.close);
-          state.primaryChart.quote = selQ;
-          state.primaryChart._recomputeIndicators();
-          state.primaryChart.render();
+          chart.quote = cq;
+          chart._recomputeIndicators();
+          chart.render();
         }
+      });
+      if (snap.mode === "replay" && (frameJumped || !snap.paused)) {
+        reloadActiveIntradayCharts(frameJumped);
       }
     }
 
@@ -1338,9 +3194,29 @@
       }
     });
 
+    if (state.activePane === "details" && !state.sidebarCollapsed) refreshRightEastmoney();
     if (state.activePane === "orderbook") renderOrderbookPane();
     if (state.activePane === "alerts") renderInspectorAlerts();
+    if (state.primaryChart && state.primaryChart.hoverIdx == null && state.primaryChart.rawCandles.length) {
+      const n = state.primaryChart.rawCandles.length;
+      const lastBar = state.primaryChart.rawCandles[n - 1];
+      updateShortlistWindow({
+        bar: lastBar,
+        prevBar: n >= 2 ? state.primaryChart.rawCandles[n - 2] : null,
+        idx: n - 1,
+        candles: state.primaryChart.rawCandles,
+        calc: state.primaryChart.calc,
+        code: state.primaryChart.code,
+        name: state.primaryChart.name,
+        timeframe: state.primaryChart.timeframe,
+        quote: snap?.selected?.quote || state.quoteMap.get(state.primaryChart.code) || {},
+      });
+    }
     updateReplayStripUI();
+    refreshLiveModules(snap);
+    if (activeTab()?.type === "anomalies" && typeof window.__qtRefreshAnomaliesTab === "function") {
+      window.__qtRefreshAnomaliesTab(snap);
+    }
   }
 
   function startSSE() {
@@ -1799,8 +3675,8 @@
 
   function applyPolarityUI() {
     document.body.classList.toggle("intl-polarity", state.polarity === "intl");
-    const txt = state.polarity === "intl" ? "绿涨红跌" : "红涨绿跌";
-    $("#btn-polarity").textContent = txt;
+    const btnPol = $("#btn-polarity");
+    if (btnPol) btnPol.textContent = state.polarity === "intl" ? "绿涨红跌" : "红涨绿跌";
     if (state.primaryChart) state.primaryChart.render();
     state.subCharts.forEach((c) => c.render());
   }
@@ -1824,7 +3700,8 @@
     skinBox.querySelectorAll("[data-skin]").forEach((b) => {
       b.onclick = () => {
         state.skinId = b.dataset.skin;
-        savePrefs({ skinId: state.skinId });
+        if (state.skinId !== "paper_light") state.lastDarkSkinId = state.skinId;
+        savePrefs({ skinId: state.skinId, lastDarkSkinId: state.lastDarkSkinId });
         skinBox.querySelectorAll("[data-skin]").forEach((x) => x.classList.toggle("active", x === b));
         if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
         state.subCharts.forEach((c) => c.setSkin(state.skinId));
@@ -1886,31 +3763,997 @@
       };
     });
 
-    // Sound packs
-    const sndBox = $("#sound-pack-list");
-    sndBox.innerHTML = SOUND_PACKS.map(
-      (p) => `<div class="sound-row ${p.id === state.sound.pack ? "active" : ""}" data-spack="${p.id}"><span>${esc(p.name)}</span><span>🔊</span></div>`
-    ).join("");
-    sndBox.querySelectorAll("[data-spack]").forEach((r) => {
-      r.onclick = () => {
-        state.sound.pack = r.dataset.spack;
+    // Sound packs (managed in unified Settings Center; optional popover fallback if present)
+    syncSoundPopoverUI();
+    const sndEnEl = $("#sound-enable-chk");
+    if (sndEnEl) {
+      sndEnEl.onchange = (e) => {
+        state.sound.enabled = e.target.checked;
         savePrefs({ sound: state.sound });
-        sndBox.querySelectorAll("[data-spack]").forEach((x) => x.classList.toggle("active", x === r));
-        playAlertSound(false);
       };
+    }
+    const sndVolEl = $("#sound-vol-range");
+    if (sndVolEl) {
+      sndVolEl.oninput = (e) => {
+        state.sound.volume = Number(e.target.value) / 100;
+        const vLbl = $("#sound-vol-val");
+        if (vLbl) vLbl.textContent = `${e.target.value}%`;
+        savePrefs({ sound: state.sound });
+      };
+    }
+  }
+
+  function syncSoundPopoverUI() {
+    const sndBox = $("#sound-pack-list");
+    if (sndBox) {
+      sndBox.innerHTML = SOUND_PACKS.map(
+        (p) => `<div class="sound-row ${p.id === state.sound.pack ? "active" : ""}" data-spack="${p.id}"><span>${esc(p.name)}</span><span>🔊</span></div>`
+      ).join("");
+      sndBox.querySelectorAll("[data-spack]").forEach((r) => {
+        r.onclick = () => {
+          state.sound.pack = r.dataset.spack;
+          savePrefs({ sound: state.sound });
+          sndBox.querySelectorAll("[data-spack]").forEach((x) => x.classList.toggle("active", x === r));
+          playAlertSound(false);
+        };
+      });
+    }
+    const enChk = $("#sound-enable-chk");
+    if (enChk) enChk.checked = state.sound.enabled;
+    const vRng = $("#sound-vol-range");
+    if (vRng) vRng.value = String(Math.round(state.sound.volume * 100));
+    const vLbl = $("#sound-vol-val");
+    if (vLbl) vLbl.textContent = `${Math.round(state.sound.volume * 100)}%`;
+  }
+
+  /* ========================================================================
+     8A. THEME MODE (DAY/NIGHT), WATCHLIST POSITION & DRAGGABLE SHORTLIST
+     ======================================================================== */
+  function applyThemeMode(mode, opts = {}) {
+    const next = mode === "light" ? "light" : "dark";
+    state.themeMode = next;
+    document.body.classList.toggle("tv-light", next === "light");
+    document.body.classList.toggle("tv-dark", next !== "light");
+
+    const iconEl = $("#theme-mode-icon");
+    if (iconEl) iconEl.textContent = next === "light" ? "☀️" : "🌙";
+    const menuLbl = $("#menu-theme-lbl");
+    if (menuLbl) menuLbl.textContent = next === "light" ? "🌙 切换为黑夜模式" : "☀️ 切换为白天模式";
+
+    if (!opts.keepSkin) {
+      if (next === "light") {
+        if (state.skinId !== "paper_light") state.lastDarkSkinId = state.skinId;
+        state.skinId = "paper_light";
+      } else if (state.skinId === "paper_light") {
+        state.skinId = state.lastDarkSkinId || "tv_obsidian";
+      }
+      $$("#chart-skin-list [data-skin]").forEach((x) => x.classList.toggle("active", x.dataset.skin === state.skinId));
+    }
+
+    savePrefs({ themeMode: state.themeMode, skinId: state.skinId, lastDarkSkinId: state.lastDarkSkinId });
+
+    if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
+    state.subCharts.forEach((c) => c.setSkin(state.skinId));
+
+    // Re-render SVG charts in full details / hub / settings if active so light/dark states stay synced
+    if (state.activePane === "full_details") refreshRightFullDetails();
+    const cur = activeTab();
+    if (cur && ["financials", "seasonality", "technicals", "options", "yield_curve", "settings"].includes(cur.type)) {
+      renderHubStage(cur);
+    }
+  }
+
+  function applyDensityUI() {
+    document.body.classList.toggle("ui-compact", state.density === "compact");
+  }
+
+  function applyWatchlistPosition() {
+    state.dockCollapsed.left = Boolean(state.leftCollapsed);
+    state.dockSizes.left = Number(state.leftWidth || 268);
+    state.dockSizes.right = Number(state.rightWidth || 428);
+    applyPositionalDocks();
+  }
+
+  function getSampleShortlistCtx() {
+    const q = state.quoteMap.get(state.selectedCode) || {};
+    const c = Number(q.latest || 16.65);
+    const prev = Number(q.pre_close || c / (1 + Number(q.change_pct || -2.54) / 100));
+    return {
+      code: state.selectedCode,
+      name: state.selectedName || "同花顺",
+      timeframe: "D",
+      idx: 1,
+      bar: {
+        raw_time: state.serverSnapshot?.trade_date || "2026-12-04",
+        open: Number(q.open || prev * 1.008),
+        high: Number(q.high || Math.max(c, prev) * 1.032),
+        low: Number(q.low || Math.min(c, prev) * 0.985),
+        close: c,
+        volume: Number(q.volume || 14920000),
+        amount: Number(q.amount || 3.47e9),
+        turnover_ratio: Number(q.turnover_ratio || 5.31),
+      },
+      prevBar: { close: prev, volume: Number(q.volume || 14920000) * 0.85 },
+      candles: [],
+      calc: { ma5: [c, c * 0.994], ma10: [c, c * 0.988], ma20: [c, c * 0.975], boll: { mid: [c, c * 0.975] } },
+      quote: q,
+    };
+  }
+
+  function fmtShortlistDate(rawTime, tf) {
+    const s = String(rawTime || "");
+    if (!s) return "--";
+    if (["D", "W", "M", "1D", "1W", "1M"].includes(tf) || s.length <= 10) {
+      const dPart = s.slice(0, 10);
+      const parts = dPart.split("-");
+      if (parts.length === 3) {
+        const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+        const wk = ["日", "一", "二", "三", "四", "五", "六"][dt.getDay()] || "";
+        return `${parts[0]}/${parts[1]}/${parts[2]} ${wk}`;
+      }
+      return dPart;
+    }
+    return s.slice(5, 16);
+  }
+
+  function fmtShortlistVol(vol) {
+    const h = Number(vol || 0) / 100;
+    if (h <= 0) return "--";
+    if (h >= 1e8) return `${(h / 1e8).toFixed(2)}亿手`;
+    if (h >= 1e4) return `${(h / 1e4).toFixed(1)}万手`;
+    return `${Math.round(h)}手`;
+  }
+
+  function fmtShortlistAmt(amt) {
+    const a = Number(amt || 0);
+    if (a <= 0) return "--";
+    if (a >= 1e8) return `${(a / 1e8).toFixed(2)}亿`;
+    if (a >= 1e4) return `${(a / 1e4).toFixed(1)}万`;
+    return `${a.toFixed(0)}`;
+  }
+
+  function buildShortlistItemsHtml(ctx) {
+    if (!ctx || !ctx.bar) return `<div class="muted" style="font-size:11px;padding:4px 0;">移动光标查看K线</div>`;
+    const b = ctx.bar;
+    const prevC = Number(ctx.prevBar?.close || b.open || b.close);
+    const digits = b.close > 0 && b.close < 5 ? 3 : 2;
+    const chg = b.close - prevC;
+    const pct = prevC > 0 ? (chg / prevC) * 100 : 0;
+    const amp = prevC > 0 ? ((b.high - b.low) / prevC) * 100 : 0;
+    const bodyPct = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
+    const openPct = prevC > 0 ? ((b.open - prevC) / prevC) * 100 : 0;
+
+    // Turnover: bar.turnover_ratio -> float_shares estimation
+    let turn = Number(b.turnover_ratio || 0);
+    if (turn <= 0 && b.volume > 0) {
+      const ov = state.overviewCache.get(ctx.code || state.selectedCode);
+      const fltSh = Number(ov?.key_stats?.float_shares_yi || 0) * 1e8;
+      if (fltSh > 0) turn = (b.volume / fltSh) * 100;
+    }
+
+    // VWAP
+    let vwap = 0;
+    if (b.volume > 0 && b.amount > 0) {
+      const est = b.amount / b.volume;
+      if (b.close > 0 && est >= b.close * 0.2 && est <= b.close * 5) vwap = est;
+    }
+    if (vwap <= 0) vwap = (b.open + b.high + b.low + b.close) / 4;
+
+    // 5-bar volume ratio
+    let vr5 = 0;
+    const candles = ctx.candles || [];
+    if (candles.length > 1 && ctx.idx > 0) {
+      const start = Math.max(0, ctx.idx - 5);
+      const prevSlice = candles.slice(start, ctx.idx).map((x) => x.volume || 0).filter((v) => v > 0);
+      if (prevSlice.length) {
+        const avg = prevSlice.reduce((s, v) => s + v, 0) / prevSlice.length;
+        if (avg > 0) vr5 = b.volume / avg;
+      }
+    }
+
+    const pxCls = (v) => (v > prevC + 1e-6 ? "up" : v < prevC - 1e-6 ? "dn" : "");
+    const sgCls = (v) => (v > 1e-6 ? "up" : v < -1e-6 ? "dn" : "");
+
+    const calc = ctx.calc || {};
+    const i = ctx.idx ?? 0;
+
+    const map = {
+      date: { l: "日期", v: fmtShortlistDate(b.raw_time, ctx.timeframe), cls: "" },
+      open: { l: "开盘", v: b.open.toFixed(digits), cls: pxCls(b.open) },
+      high: { l: "最高", v: b.high.toFixed(digits), cls: pxCls(b.high) },
+      low: { l: "最低", v: b.low.toFixed(digits), cls: pxCls(b.low) },
+      close: { l: "收盘", v: b.close.toFixed(digits), cls: pxCls(b.close) },
+      change: { l: "涨跌", v: `${chg >= 0 ? "▲" : "▼"} ${Math.abs(chg).toFixed(digits)}`, cls: sgCls(chg) },
+      change_pct: { l: "涨跌幅", v: `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`, cls: sgCls(pct) },
+      volume: { l: "成交量", v: fmtShortlistVol(b.volume), cls: "" },
+      amount: { l: "金额", v: fmtShortlistAmt(b.amount), cls: "" },
+      amplitude: { l: "振幅", v: `${amp.toFixed(2)}%`, cls: "" },
+      turnover: { l: "换手率", v: turn > 0 ? `${turn.toFixed(2)}%` : "--", cls: "" },
+      vwap: { l: "均价", v: vwap.toFixed(digits), cls: pxCls(vwap) },
+      body_pct: { l: "实体涨幅", v: `${bodyPct >= 0 ? "+" : ""}${bodyPct.toFixed(2)}%`, cls: sgCls(bodyPct) },
+      open_pct: { l: "开盘涨幅", v: `${openPct >= 0 ? "+" : ""}${openPct.toFixed(2)}%`, cls: sgCls(openPct) },
+      vol_ratio: { l: "量比(5日)", v: vr5 > 0 ? vr5.toFixed(2) : "--", cls: vr5 >= 1.5 ? "up" : "" },
+      ma5: { l: "MA5", v: calc.ma5?.[i] != null ? calc.ma5[i].toFixed(digits) : "--", cls: "" },
+      ma10: { l: "MA10", v: calc.ma10?.[i] != null ? calc.ma10[i].toFixed(digits) : "--", cls: "" },
+      ma20: { l: "MA20", v: calc.ma20?.[i] != null ? calc.ma20[i].toFixed(digits) : "--", cls: "" },
+      boll: { l: "BOLL中", v: calc.boll?.mid?.[i] != null ? calc.boll.mid[i].toFixed(digits) : "--", cls: "" },
+    };
+
+    const fields = state.shortlist.fields && state.shortlist.fields.length ? state.shortlist.fields : DEFAULT_SHORTLIST_FIELDS;
+    return fields
+      .map((k) => {
+        const it = map[k];
+        if (!it) return "";
+        return `
+          <div class="ksf-item">
+            <span class="ksf-lbl">${esc(it.l)}</span>
+            <span class="ksf-val ${it.cls}">${esc(it.v)}</span>
+          </div>`;
+      })
+      .join("");
+  }
+
+  function applyShortlistWindowUI() {
+    const win = $("#kline-shortlist-float");
+    const btn = $("#sc-shortlist-btn");
+    const enabled = state.shortlist.enabled !== false;
+    const onChartTab = activeTab()?.type === "superchart";
+    if (btn) btn.classList.toggle("active", enabled);
+    if (!win) return;
+    win.classList.toggle("hidden", !enabled || !onChartTab);
+    win.classList.toggle("compact", Boolean(state.shortlist.compact));
+    win.style.setProperty("--ksf-alpha", String(state.shortlist.opacity ?? 0.88));
+    clampAndPlaceShortlistWindow(state.shortlist.pos?.x ?? 306, state.shortlist.pos?.y ?? 205);
+    if (enabled && onChartTab && state.lastHoverBarCtx) {
+      $("#ksf-body").innerHTML = buildShortlistItemsHtml(state.lastHoverBarCtx);
+    }
+  }
+
+  function clampAndPlaceShortlistWindow(x, y) {
+    const win = $("#kline-shortlist-float");
+    if (!win) return;
+    const vw = Math.max(320, window.innerWidth);
+    const vh = Math.max(240, window.innerHeight);
+    const ww = win.offsetWidth || 122;
+    const wh = Math.min(win.offsetHeight || 260, vh - 12);
+    // Full-viewport freedom: allow dragging over Watchlist, Toolbar, Eastmoney Orderbook, etc.
+    const cx = Math.max(4, Math.min(vw - ww - 4, Number(x ?? 306)));
+    const cy = Math.max(4, Math.min(vh - wh - 4, Number(y ?? 205)));
+    win.style.left = `${Math.round(cx)}px`;
+    win.style.top = `${Math.round(cy)}px`;
+  }
+
+  function updateShortlistWindow(ctx) {
+    state.lastHoverBarCtx = ctx;
+    if (state.shortlist.enabled === false) return;
+    const body = $("#ksf-body");
+    if (body) body.innerHTML = buildShortlistItemsHtml(ctx);
+  }
+
+  function initShortlistDrag() {
+    const win = $("#kline-shortlist-float");
+    const handle = $("#ksf-drag-handle");
+    if (!win || !handle) return;
+
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let initLeft = 306;
+    let initTop = 205;
+
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      win.classList.add("dragging");
+      handle.setPointerCapture(e.pointerId);
+      startX = e.clientX;
+      startY = e.clientY;
+      initLeft = parseFloat(win.style.left || state.shortlist.pos?.x || 306);
+      initTop = parseFloat(win.style.top || state.shortlist.pos?.y || 205);
     });
-    $("#sound-enable-chk").checked = state.sound.enabled;
-    $("#sound-enable-chk").onchange = (e) => {
-      state.sound.enabled = e.target.checked;
-      savePrefs({ sound: state.sound });
+
+    handle.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      const nx = initLeft + (e.clientX - startX);
+      const ny = initTop + (e.clientY - startY);
+      clampAndPlaceShortlistWindow(nx, ny);
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      win.classList.remove("dragging");
+      try {
+        handle.releasePointerCapture(e.pointerId);
+      } catch (_) {}
+      const fx = parseFloat(win.style.left || 306);
+      const fy = parseFloat(win.style.top || 205);
+      state.shortlist.pos = { x: Math.round(fx), y: Math.round(fy) };
+      savePrefs({ shortlist: state.shortlist });
     };
-    $("#sound-vol-range").value = String(Math.round(state.sound.volume * 100));
-    $("#sound-vol-val").textContent = `${Math.round(state.sound.volume * 100)}%`;
-    $("#sound-vol-range").oninput = (e) => {
-      state.sound.volume = Number(e.target.value) / 100;
-      $("#sound-vol-val").textContent = `${e.target.value}%`;
-      savePrefs({ sound: state.sound });
+    handle.addEventListener("pointerup", endDrag);
+    handle.addEventListener("pointercancel", endDrag);
+
+    window.addEventListener("resize", () => {
+      if (state.shortlist.enabled !== false) {
+        clampAndPlaceShortlistWindow(state.shortlist.pos?.x ?? 306, state.shortlist.pos?.y ?? 205);
+      }
+    });
+  }
+
+  function applyShortlistPatch(patch) {
+    Object.assign(state.shortlist, patch);
+    savePrefs({ shortlist: state.shortlist });
+    applyShortlistWindowUI();
+    broadcastPrefsSync();
+  }
+
+  function applyKeyboardPatch(patch) {
+    Object.assign(state.keyboard, patch);
+    savePrefs({ keyboard: state.keyboard });
+    broadcastPrefsSync();
+  }
+
+  function applySettingsPatch(patch) {
+    if (patch.themeMode !== undefined) {
+      applyThemeMode(patch.themeMode);
+    }
+    if (patch.polarity !== undefined) {
+      state.polarity = patch.polarity;
+      savePrefs({ polarity: state.polarity });
+      applyPolarityUI();
+    }
+    if (patch.density !== undefined) {
+      state.density = patch.density;
+      savePrefs({ density: state.density });
+      applyDensityUI();
+    }
+    if (patch.skinId !== undefined) {
+      state.skinId = patch.skinId;
+      if (patch.skinId !== "paper_light") state.lastDarkSkinId = patch.skinId;
+      savePrefs({ skinId: state.skinId, lastDarkSkinId: state.lastDarkSkinId });
+      $$("#chart-skin-list [data-skin]").forEach((x) => x.classList.toggle("active", x.dataset.skin === state.skinId));
+      if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
+      state.subCharts.forEach((c) => c.setSkin(state.skinId));
+    }
+    if (patch.chartType !== undefined) {
+      state.chartType = patch.chartType;
+      savePrefs({ chartType: state.chartType });
+      $$("#chart-type-list [data-ctype]").forEach((x) => x.classList.toggle("active", x.dataset.ctype === state.chartType));
+      if (state.primaryChart) state.primaryChart.setChartType(state.chartType);
+      state.subCharts.forEach((c) => c.setChartType(state.chartType));
+    }
+    if (patch.indicators !== undefined) {
+      state.indicators = { ...state.indicators, ...patch.indicators };
+      savePrefs({ indicators: state.indicators });
+      $$("#sc-ind-pop [data-ind]").forEach((chk) => {
+        chk.checked = Boolean(state.indicators[chk.dataset.ind]);
+      });
+      if (state.primaryChart) state.primaryChart.setIndicators(state.indicators);
+    }
+    if (patch.watchlistPosition !== undefined) {
+      state.watchlistPosition = patch.watchlistPosition;
+      savePrefs({ watchlistPosition: state.watchlistPosition });
+      applyWatchlistPosition();
+    }
+    if (patch.watchlistColumns !== undefined) {
+      state.watchlistColumns = patch.watchlistColumns.slice();
+      savePrefs({ watchlistColumns: state.watchlistColumns });
+      if (state.watchlistPosition === "left" && !state.leftCollapsed) {
+        const byKey = new Map(WATCHLIST_COLUMNS_CATALOG.map((c) => [c.key, c]));
+        const needed = 84 + state.watchlistColumns.reduce((s, k) => s + (byKey.get(k)?.minW || 46) + 5, 0) + 14;
+        const targetW = state.watchlistColumns.length > 3
+          ? Math.min(368, Math.max(state.leftWidth, needed))
+          : Math.max(268, Math.min(state.leftWidth, 280));
+        state.leftWidth = targetW;
+        savePrefs({ leftWidth: state.leftWidth });
+        const lSide = $("#left-sidebar");
+        if (lSide) lSide.style.width = `${state.leftWidth}px`;
+      }
+      renderWatchlist(state.watchlistGroups);
+    }
+    if (patch.leftCollapsed !== undefined) {
+      state.leftCollapsed = Boolean(patch.leftCollapsed);
+      savePrefs({ leftCollapsed: state.leftCollapsed });
+      applyWatchlistPosition();
+    }
+    if (patch.rightDefaultMode !== undefined) {
+      state.rightDefaultMode = patch.rightDefaultMode;
+      savePrefs({ rightDefaultMode: state.rightDefaultMode });
+      switchInspectorPane(patch.rightDefaultMode === "full_details" ? "full_details" : "details");
+    }
+    if (patch.orderbookLevels !== undefined) {
+      state.orderbookLevels = Number(patch.orderbookLevels);
+      savePrefs({ orderbookLevels: state.orderbookLevels });
+      refreshRightEastmoney();
+    }
+    if (patch.toastsEnabled !== undefined) {
+      state.toastsEnabled = Boolean(patch.toastsEnabled);
+      savePrefs({ toastsEnabled: state.toastsEnabled });
+    }
+    broadcastPrefsSync();
+  }
+
+  function resetAllPreferences() {
+    try {
+      localStorage.removeItem("qt_supercharts_prefs");
+    } catch (_) {}
+    Object.keys(savedPrefs).forEach((k) => delete savedPrefs[k]);
+    state.themeMode = "dark";
+    state.lastDarkSkinId = "tv_obsidian";
+    state.skinId = "tv_obsidian";
+    state.polarity = "cn";
+    state.density = "standard";
+    state.chartType = "candles";
+    state.indicators = { ma5: true, ma10: true, ma20: true, ma60: false, boll: true, vol: true, macd: false, rsi: false };
+    state.watchlistPosition = "left";
+    state.watchlistColumns = DEFAULT_WATCHLIST_COLUMNS.slice();
+    state.leftCollapsed = false;
+    state.leftWidth = 268;
+    state.rightWidth = 428;
+    state.activeViewId = "cv_default";
+    state.dockCollapsed = { top: false, bottom: false, left: false, right: false };
+    state.dockSizes = { top: 32, bottom: 40, left: 268, right: 428 };
+    state.rightDefaultMode = "eastmoney";
+    state.orderbookLevels = 5;
+    state.toastsEnabled = true;
+    state.keyboard = { upDownMode: "zoom", wizardEnabled: true, captureF5: true, multiScreenRoute: true };
+    state.sound = { enabled: true, pack: "glass", volume: 0.65 };
+    state.shortlist = {
+      enabled: true,
+      compact: false,
+      opacity: 0.88,
+      pos: { x: 306, y: 205 },
+      fields: DEFAULT_SHORTLIST_FIELDS.slice(),
     };
+    applyThemeMode("dark");
+    applyPolarityUI();
+    applyDensityUI();
+    applyWatchlistPosition();
+    applyShortlistWindowUI();
+    renderWatchlist(state.watchlistGroups);
+    syncSoundPopoverUI();
+    switchInspectorPane("details");
+    refreshRightEastmoney();
+    broadcastPrefsSync();
+    pushToast("已恢复默认设置", "终端主题、自选表头、布局与悬浮窗参数已重置为出厂配置");
+  }
+
+  /* ========================================================================
+     8B. MULTI-SCREEN SPLIT CLONE & CROSS-DISPLAY POINTER/KEYBOARD ROUTER
+     ======================================================================== */
+  const msState = {
+    windowId: `win_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    label: "主屏",
+    isSplitClone: false,
+    splitSeq: 1,
+    channel: null,
+    peers: new Map(), // windowId -> { label, lastSeen }
+    isMouseInside: true,
+    activeWindowId: null,
+    activeTs: 0,
+    lastHoverSentTs: 0,
+    lastHelloTs: 0,
+  };
+
+  function updateMultiScreenPill() {
+    const pill = $("#screen-focus-pill");
+    const lbl = $("#screen-focus-lbl");
+    if (!pill || !lbl) return;
+    const hasMulti = msState.isSplitClone || msState.peers.size > 0;
+    pill.classList.toggle("hidden", !hasMulti);
+    if (!hasMulti) return;
+    const isMe = !msState.activeWindowId || msState.activeWindowId === msState.windowId || msState.isMouseInside;
+    pill.classList.toggle("active", isMe);
+    lbl.textContent = isMe ? `${msState.label} · 键盘焦点` : `${msState.label} · 待命`;
+  }
+
+  function broadcastHoverActive(force = false) {
+    const now = Date.now();
+    if (!force && now - msState.lastHoverSentTs < 70) return;
+    msState.lastHoverSentTs = now;
+    msState.activeWindowId = msState.windowId;
+    msState.activeTs = now;
+    updateMultiScreenPill();
+    if (msState.channel) {
+      msState.channel.postMessage({
+        type: "HOVER_ACTIVE",
+        windowId: msState.windowId,
+        label: msState.label,
+        ts: now,
+      });
+    }
+  }
+
+  function broadcastPrefsSync() {
+    if (!msState.channel) return;
+    msState.channel.postMessage({
+      type: "PREFS_SYNC",
+      windowId: msState.windowId,
+      prefs: {
+        themeMode: state.themeMode,
+        skinId: state.skinId,
+        polarity: state.polarity,
+        density: state.density,
+        watchlistColumns: state.watchlistColumns,
+        orderbookLevels: state.orderbookLevels,
+        keyboard: state.keyboard,
+        shortlist: {
+          enabled: state.shortlist.enabled,
+          compact: state.shortlist.compact,
+          opacity: state.shortlist.opacity,
+          fields: state.shortlist.fields,
+        },
+      },
+    });
+  }
+
+  function initMultiScreenCoordinator(qs) {
+    if (qs.get("split") === "1") {
+      msState.isSplitClone = true;
+      msState.label = qs.get("label") || "分屏 #2";
+      document.title = `[${msState.label}] iFinD Supercharts · 量化超级终端`;
+    } else {
+      msState.label = "屏 #1";
+    }
+    msState.activeWindowId = msState.windowId;
+    msState.activeTs = Date.now();
+
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel("qt_multiscreen_v1");
+      msState.channel = ch;
+
+      ch.onmessage = (ev) => {
+        const msg = ev.data || {};
+        if (!msg.windowId || msg.windowId === msState.windowId) return;
+        const now = Date.now();
+
+        if (msg.type === "HELLO") {
+          msState.lastHelloTs = now;
+          msState.peers.set(msg.windowId, { label: msg.label || "分屏", lastSeen: now });
+          ch.postMessage({ type: "WELCOME", windowId: msState.windowId, label: msState.label });
+          updateMultiScreenPill();
+        } else if (msg.type === "WELCOME" || msg.type === "PING") {
+          if (msg.type === "WELCOME") msState.lastHelloTs = now;
+          msState.peers.set(msg.windowId, { label: msg.label || "分屏", lastSeen: now });
+          updateMultiScreenPill();
+        } else if (msg.type === "BYE") {
+          msState.peers.delete(msg.windowId);
+          if (msState.activeWindowId === msg.windowId) {
+            msState.activeWindowId = msState.windowId;
+          }
+          updateMultiScreenPill();
+        } else if (msg.type === "HOVER_ACTIVE") {
+          msState.peers.set(msg.windowId, { label: msg.label || "分屏", lastSeen: now });
+          msState.isMouseInside = false;
+          msState.activeWindowId = msg.windowId;
+          msState.activeTs = msg.ts || now;
+          updateMultiScreenPill();
+        } else if (msg.type === "ROUTE_KEY" && msg.targetWindowId === msState.windowId) {
+          // Received keyboard flow command routed from another monitor because user's pointer is on THIS screen!
+          executeKeyboardFlow(msg.keyEvent, true);
+        } else if (msg.type === "PREFS_SYNC" && msg.prefs) {
+          const p = msg.prefs;
+          if (p.themeMode && p.themeMode !== state.themeMode) applyThemeMode(p.themeMode, { keepSkin: true });
+          if (p.skinId && p.skinId !== state.skinId) {
+            state.skinId = p.skinId;
+            if (state.primaryChart) state.primaryChart.setSkin(state.skinId);
+            state.subCharts.forEach((c) => c.setSkin(state.skinId));
+          }
+          if (p.polarity && p.polarity !== state.polarity) {
+            state.polarity = p.polarity;
+            applyPolarityUI();
+          }
+          if (p.density && p.density !== state.density) {
+            state.density = p.density;
+            applyDensityUI();
+          }
+          if (Array.isArray(p.watchlistColumns)) {
+            state.watchlistColumns = p.watchlistColumns.slice();
+            renderWatchlist(state.watchlistGroups);
+          }
+          if (p.orderbookLevels) {
+            state.orderbookLevels = Number(p.orderbookLevels);
+            refreshRightEastmoney();
+          }
+          if (p.keyboard) Object.assign(state.keyboard, p.keyboard);
+          if (p.shortlist) {
+            Object.assign(state.shortlist, p.shortlist);
+            applyShortlistWindowUI();
+          }
+        } else if (msg.type === "VIEWS_SYNC" && Array.isArray(msg.customViews)) {
+          state.customViews = msg.customViews;
+          saveStoredCustomViews(state.customViews);
+          renderCustomViewsPopover();
+          refreshLiveModules(state.serverSnapshot);
+        } else if (msg.type === "REPLAY_SYNC") {
+          if (msg.action === "bar_cut" && msg.cutTime) {
+            state.barCutMode = true;
+            state.barCutTime = msg.cutTime;
+            allActiveCharts().forEach((c) => c.setBarReplayCutoffTime(msg.cutTime));
+            updateReplayStripUI();
+            refreshLiveModules(state.serverSnapshot);
+          } else if (msg.action === "bar_exit") {
+            exitAllBarReplay(false);
+          }
+        }
+      };
+
+      ch.postMessage({ type: "HELLO", windowId: msState.windowId, label: msState.label });
+      setInterval(() => {
+        const now = Date.now();
+        msState.peers.forEach((info, id) => {
+          if (now - info.lastSeen > 12000) msState.peers.delete(id);
+        });
+        ch.postMessage({ type: "PING", windowId: msState.windowId, label: msState.label });
+        updateMultiScreenPill();
+      }, 4500);
+
+      window.addEventListener("beforeunload", () => {
+        try {
+          ch.postMessage({ type: "BYE", windowId: msState.windowId });
+        } catch (_) {}
+      });
+    }
+
+    // Track which display/window currently holds the user's mouse cursor!
+    const onPointerHere = () => {
+      const wasOutside = !msState.isMouseInside;
+      msState.isMouseInside = true;
+      broadcastHoverActive(wasOutside);
+      // Opportunistically claim OS focus when entering an active split window if browser permits
+      if (wasOutside && (msState.isSplitClone || msState.peers.size > 0)) {
+        try {
+          window.focus();
+        } catch (_) {}
+      }
+    };
+    document.addEventListener("pointerenter", onPointerHere);
+    document.addEventListener("mousemove", onPointerHere, { passive: true });
+    window.addEventListener("focus", () => {
+      msState.isMouseInside = true;
+      broadcastHoverActive(true);
+    });
+    document.addEventListener("mouseleave", () => {
+      msState.isMouseInside = false;
+      updateMultiScreenPill();
+    });
+    updateMultiScreenPill();
+  }
+
+  function openSplitScreenClone(viewIdOverride = null) {
+    msState.splitSeq += 1;
+    const label = `屏 #${msState.splitSeq}`;
+    const tab = activeTab();
+    const u = new URL(window.location.href);
+    u.searchParams.set("split", "1");
+    u.searchParams.set("label", label);
+    u.searchParams.set("code", state.selectedCode);
+    u.searchParams.set("theme", state.themeMode);
+    u.searchParams.set("skin", state.skinId);
+    if (viewIdOverride) {
+      u.searchParams.set("view", viewIdOverride);
+      u.searchParams.delete("layout");
+      u.searchParams.delete("tab");
+    } else if (tab?.type === "superchart") {
+      u.searchParams.set("tf", tab.tf || "D");
+      if (String(tab.layout || "").startsWith("view:")) {
+        u.searchParams.set("view", tab.layout.slice(5));
+        u.searchParams.delete("layout");
+      } else {
+        u.searchParams.set("layout", tab.layout || "single");
+        u.searchParams.delete("view");
+      }
+      u.searchParams.delete("tab");
+    } else if (tab?.type) {
+      u.searchParams.set("tab", tab.type);
+    }
+
+    const w = Math.min(1340, Math.max(960, window.outerWidth - 60));
+    const h = Math.min(860, Math.max(660, window.outerHeight - 50));
+    const left = Math.round((window.screenX || 0) + 48 + (msState.splitSeq - 2) * 28);
+    const top = Math.round((window.screenY || 0) + 42 + (msState.splitSeq - 2) * 24);
+    const reqTs = Date.now();
+    const features = `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+    const pop = window.open(u.toString(), `qt_split_${reqTs}`, features);
+    const notifyOpened = () =>
+      pushToast(`🪟 已克隆分屏窗口 (${label})`, "拖动窗口标题栏即可移至外接显示器，鼠标移至哪块屏，键盘流即自动操控该屏图表");
+    if (pop) {
+      notifyOpened();
+      return;
+    }
+    // Some embedded browsers/webviews return null from window.open even when the popup opens.
+    // Wait briefly for a BroadcastChannel HELLO handshake before showing the blocked-popup fallback.
+    setTimeout(() => {
+      if (msState.lastHelloTs >= reqTs) {
+        notifyOpened();
+        return;
+      }
+      try {
+        navigator.clipboard.writeText(u.toString());
+      } catch (_) {}
+      pushToast(
+        "浏览器拦截了独立分屏弹窗",
+        "请允许本站点弹出窗口，或已将分屏克隆链接复制到剪贴板，可直接在外部浏览器新窗口打开并拖至副屏。"
+      );
+    }, 850);
+  }
+
+  /* ========================================================================
+     8C. A-SHARE KEYBOARD FLOW & BLIND-TYPE KEYBOARD WIZARD (东方财富键盘流)
+     ======================================================================== */
+  const kwState = {
+    open: false,
+    items: [],
+    activeIdx: 0,
+    timer: null,
+    awaitingFirstKeydown: false,
+  };
+
+  const KW_QUICK_CMDS = [
+    { code: "01", name: "切换分时走势 (1m)", tag: "周期", action: () => setActiveChartTimeframe("1m") },
+    { code: "05", name: "切换 5分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("5m") },
+    { code: "15", name: "切换 15分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("15m") },
+    { code: "30", name: "切换 30分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("30m") },
+    { code: "60", name: "切换 60分钟 K线", tag: "周期", action: () => setActiveChartTimeframe("60m") },
+    { code: "F10", name: "打开当前标的 7维财务资料", tag: "F10", action: () => openSubPageTab("financials", state.selectedCode, "overview") },
+    { code: "SET", name: "打开统一设置中心", tag: "系统", action: () => openSettingsTab("all") },
+  ];
+
+  function setActiveChartTimeframe(tf) {
+    const tab = activeTab();
+    if (!tab) return;
+    if (tab.type !== "superchart") {
+      openOrFocusSuperchart(state.selectedCode);
+      const cur = activeTab();
+      if (cur && cur.type === "superchart") {
+        cur.tf = tf;
+        syncSuperchartToolbar(cur);
+        mountSuperchartLayout(cur);
+      }
+      return;
+    }
+    tab.tf = tf;
+    syncSuperchartToolbar(tab);
+    mountSuperchartLayout(tab);
+  }
+
+  function closeKeyboardWizard() {
+    kwState.open = false;
+    $("#kbd-wizard")?.classList.add("hidden");
+  }
+
+  function renderKeyboardWizardList() {
+    const listEl = $("#kw-list");
+    if (!listEl) return;
+    if (!kwState.items.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:14px 10px;text-align:center;font-size:11.5px;">未匹配到标的或快捷键命令</div>`;
+      return;
+    }
+    listEl.innerHTML = kwState.items
+      .map(
+        (it, idx) => `
+      <div class="kw-row ${idx === kwState.activeIdx ? "active" : ""}" data-kwidx="${idx}">
+        <span class="kw-code">${esc(it.shortCode || it.code)}</span>
+        <span class="kw-name">${esc(it.name)}</span>
+        <span class="kw-tag">${esc(it.tag || "")}</span>
+      </div>`
+      )
+      .join("");
+    listEl.querySelectorAll("[data-kwidx]").forEach((row) => {
+      row.onclick = () => commitKeyboardWizardItem(Number(row.dataset.kwidx));
+    });
+    const act = listEl.querySelector(".kw-row.active");
+    if (act) act.scrollIntoView({ block: "nearest" });
+  }
+
+  function commitKeyboardWizardItem(idx) {
+    const item = kwState.items[idx];
+    closeKeyboardWizard();
+    if (!item) return;
+    if (item.action) {
+      item.action();
+    } else if (item.code) {
+      openOrFocusSuperchart(item.code);
+    }
+  }
+
+  async function refreshKeyboardWizard(q) {
+    const clean = String(q || "").trim().toUpperCase();
+    const cmdHits = KW_QUICK_CMDS.filter((c) => clean && (c.code.startsWith(clean) || c.name.toUpperCase().includes(clean)));
+    let symHits = [];
+    try {
+      const res = await apiGet(`/api/search?q=${encodeURIComponent(clean)}&limit=14`);
+      symHits = (res.results || []).map((it) => ({
+        code: it.code,
+        shortCode: it.code.split(".")[0],
+        name: it.name,
+        tag: it.l1 || it.asset_type || "",
+      }));
+    } catch (_) {}
+    kwState.items = [...symHits, ...cmdHits].slice(0, 14);
+    kwState.activeIdx = 0;
+    renderKeyboardWizardList();
+  }
+
+  function openKeyboardWizard(initialChar = "", fromKeydown = false) {
+    const box = $("#kbd-wizard");
+    const inp = $("#kw-input");
+    if (!box || !inp) return;
+    kwState.open = true;
+    kwState.awaitingFirstKeydown = Boolean(fromKeydown && initialChar);
+    box.classList.remove("hidden");
+    inp.value = initialChar;
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+    refreshKeyboardWizard(initialChar);
+  }
+
+  function openKbdHelpModal() {
+    const modal = $("#kbd-help-modal");
+    const body = $("#kbd-help-body");
+    if (!modal || !body) return;
+    const rows = [
+      ["← / →", "十字光标逐根浏览 K 线（同步悬浮窗）"],
+      ["Shift + ← / →", "快速步进 10 根 K 线"],
+      ["↑ / ↓", state.keyboard.upDownMode === "watchlist" ? "切换上一只 / 下一只自选股" : "放大 / 缩小 K 线视野"],
+      ["Alt + ↑ / ↓", "随时切换上一只 / 下一只自选股"],
+      ["PageUp / PageDown", "东方财富经典翻股（上一只 / 下一只）"],
+      ["0-9 / A-Z 盲打", "右下角弹出「键盘精灵」搜代码/拼音首字母"],
+      ["F5 / Space", "分时图 ↔ 日K线 一键切换"],
+      ["F8", "循环切换周期 (1m/5m/15m/30m/60m/日/周/月)"],
+      ["F10", "打开当前标的 7 维财务与基本面"],
+      ["+ / -", "放大 / 缩小 K 线"],
+      ["Home / End", "跳至最老 / 最新一根 K 线"],
+      ["Ctrl+, / Alt+A", "统一设置中心 / 新建条件警报"],
+    ];
+    body.innerHTML = `
+      <div class="kbd-grid">
+        ${rows.map(([k, d]) => `<div class="kbd-item"><span>${esc(d)}</span><span class="kbd-key">${esc(k)}</span></div>`).join("")}
+      </div>
+      <div class="muted" style="font-size:11.5px;margin-top:12px;line-height:1.5;">
+        💡 多显示器提示：点击顶栏 <b>「分屏」</b> 克隆独立窗口并拖到其他显示器后，将鼠标移到哪块屏幕，键盘流（小箭头 / 翻股 / F5 / 键盘精灵）即自动操作该屏图表。
+      </div>
+    `;
+    modal.classList.remove("hidden");
+  }
+
+  function executeKeyboardFlow(evSpec, fromRemote = false) {
+    const key = evSpec.key;
+    const shiftKey = Boolean(evSpec.shiftKey);
+    const altKey = Boolean(evSpec.altKey);
+    const ctrlKey = Boolean(evSpec.ctrlKey);
+    const metaKey = Boolean(evSpec.metaKey);
+
+    if (key === "Escape") {
+      closeAllPopovers();
+      closeKeyboardWizard();
+      $("#search-modal")?.classList.add("hidden");
+      $("#custom-alert-modal")?.classList.add("hidden");
+      $("#kbd-help-modal")?.classList.add("hidden");
+      closeOAuthPoolModal();
+      if (state.primaryChart) {
+        state.primaryChart.clearCrosshair();
+        state.primaryChart.setTool("crosshair");
+        $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "crosshair"));
+      }
+      return true;
+    }
+
+    if ((ctrlKey || metaKey) && key === ",") {
+      openSettingsTab("all");
+      return true;
+    }
+    if (altKey && key.toLowerCase() === "a") {
+      openCustomAlertModal();
+      return true;
+    }
+    if (key === "?" || (shiftKey && key === "/")) {
+      openKbdHelpModal();
+      return true;
+    }
+    if (key === "/") {
+      openSearchModal("select");
+      return true;
+    }
+
+    // F5 / Space: Toggle Intraday (1m) <-> Daily (D)
+    if ((key === "F5" && state.keyboard.captureF5 !== false) || (key === " " && !ctrlKey && !metaKey && !altKey)) {
+      const tab = activeTab();
+      const nextTf = tab?.type === "superchart" && tab.tf === "1m" ? "D" : "1m";
+      setActiveChartTimeframe(nextTf);
+      return true;
+    }
+
+    // F8: Cycle Timeframe
+    if (key === "F8") {
+      const tab = activeTab();
+      const curTf = tab?.type === "superchart" ? tab.tf || "D" : "D";
+      const idx = TF_CYCLE_ORDER.indexOf(curTf);
+      const nextTf = TF_CYCLE_ORDER[(idx + 1) % TF_CYCLE_ORDER.length];
+      setActiveChartTimeframe(nextTf);
+      return true;
+    }
+
+    // F10: Open Financials (F10)
+    if (key === "F10") {
+      openSubPageTab("financials", state.selectedCode, "overview");
+      return true;
+    }
+
+    // PageUp / PageDown or Alt+Up/Down: Step Watchlist Symbol
+    if (key === "PageUp" || (altKey && key === "ArrowUp")) {
+      stepWatchlistSymbol(-1);
+      return true;
+    }
+    if (key === "PageDown" || (altKey && key === "ArrowDown")) {
+      stepWatchlistSymbol(1);
+      return true;
+    }
+
+    // ArrowUp / ArrowDown: Classic Eastmoney K-line zoom OR watchlist step depending on setting / focus
+    if (key === "ArrowUp" || key === "ArrowDown") {
+      const isUp = key === "ArrowUp";
+      const tab = activeTab();
+      const preferWatchlist = state.keyboard.upDownMode === "watchlist" || state.lastFocusArea === "watchlist" || tab?.type !== "superchart";
+      const activeC = state.focusedChart || state.primaryChart;
+      if (preferWatchlist) {
+        stepWatchlistSymbol(isUp ? -1 : 1);
+      } else if (activeC) {
+        activeC.zoomByFactor(isUp ? 0.8 : 1.24);
+      }
+      return true;
+    }
+
+    // ArrowLeft / ArrowRight: Step K-Line Crosshair (and drive floating Shortlist!)
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      const activeC = state.focusedChart || state.primaryChart;
+      if (activeC && activeTab()?.type === "superchart") {
+        const step = (shiftKey ? 10 : 1) * (key === "ArrowLeft" ? -1 : 1);
+        activeC.stepCrosshair(step);
+        return true;
+      }
+      return false;
+    }
+
+    // Home / End: Jump to oldest / latest bar
+    if (key === "Home" || key === "End") {
+      const activeC = state.focusedChart || state.primaryChart;
+      if (activeC && activeTab()?.type === "superchart") {
+        activeC.jumpCrosshair(key === "Home" ? "start" : "end");
+        return true;
+      }
+      return false;
+    }
+
+    // + / - Zoom
+    if (key === "+" || key === "=" || key === "-") {
+      const activeC = state.focusedChart || state.primaryChart;
+      if (activeC && activeTab()?.type === "superchart") {
+        activeC.zoomByFactor(key === "-" ? 1.24 : 0.8);
+        return true;
+      }
+      return false;
+    }
+
+    // Blind-type Keyboard Wizard (0-9 or a-z without modifiers)
+    if (!ctrlKey && !metaKey && !altKey && state.keyboard.wizardEnabled !== false && /^[0-9a-zA-Z]$/.test(key)) {
+      if (kwState.open) {
+        const inp = $("#kw-input");
+        if (inp && fromRemote) {
+          inp.value += key;
+          refreshKeyboardWizard(inp.value);
+        }
+      } else {
+        openKeyboardWizard(key, !fromRemote);
+      }
+      return true;
+    }
+
+    return false;
   }
 
   function bindEvents() {
@@ -1924,27 +4767,104 @@
       b.onclick = () => {
         closeAllPopovers();
         const m = b.dataset.menu;
-        if (m === "new_chart") createTab({ type: "superchart", code: state.selectedCode, name: state.selectedName, tf: "D", layout: "single" });
+        if (m === "new_chart") createTab({ type: "superchart", code: state.selectedCode, name: state.selectedName, tf: "D", layout: `view:${state.activeViewId}` });
         else if (m === "new_hub") createTab({ type: "newtab", title: "新标签页" });
         else if (m === "open_screener") openSubPageTab("screener");
+        else if (m === "open_anomalies") openSubPageTab("anomalies");
+        else if (m === "open_portfolio") openSubPageTab("portfolio");
+        else if (m === "open_alert_studio") openAlertStudioTab(null);
         else if (m === "open_calendar") openSubPageTab("calendar");
         else if (m === "open_financials") openSubPageTab("financials", state.selectedCode, "overview");
-        else if (m === "toggle_polarity") $("#btn-polarity").click();
+        else if (m === "view_editor") openViewEditorTab(null);
+        else if (m === "split_screen") openSplitScreenClone();
+        else if (m === "open_settings") openSettingsTab("all");
+        else if (m === "kbd_help") openKbdHelpModal();
         else if (m === "ai_config") $("#btn-ai-cfg").click();
       };
     });
 
     $("#btn-new-tab").onclick = () => createTab({ type: "newtab", title: "新标签页" });
     $("#btn-global-search").onclick = () => openSearchModal("open_chart");
-    $("#btn-polarity").onclick = () => {
-      state.polarity = state.polarity === "cn" ? "intl" : "cn";
-      savePrefs({ polarity: state.polarity });
-      applyPolarityUI();
-    };
-    $("#btn-sound").onclick = () => togglePopover("sound-popover");
+    const btnVE = $("#btn-view-editor");
+    if (btnVE) btnVE.onclick = () => openViewEditorTab(null);
+    const btnPopVE = $("#btn-pop-open-ve");
+    if (btnPopVE) {
+      btnPopVE.onclick = (e) => {
+        e.stopPropagation();
+        closeAllPopovers();
+        openViewEditorTab(state.activeViewId);
+      };
+    }
+    const btnSplit = $("#btn-split-screen");
+    if (btnSplit) btnSplit.onclick = () => openSplitScreenClone();
+    const btnSettings = $("#btn-settings");
+    if (btnSettings) btnSettings.onclick = () => openSettingsTab("all");
     $("#btn-ai-cfg").onclick = () => openOAuthPoolModal();
     const btnInspPool = $("#btn-insp-pool");
     if (btnInspPool) btnInspPool.onclick = () => openOAuthPoolModal();
+
+    // Track last focused panel (chart vs watchlist) for smart Up/Down arrow behavior
+    $("#stage-left")?.addEventListener("pointerdown", () => {
+      state.lastFocusArea = "chart";
+    });
+    $("#left-sidebar")?.addEventListener("pointerdown", () => {
+      state.lastFocusArea = "watchlist";
+    });
+
+    // Keyboard Help Modal & Keyboard Wizard Input Events
+    const kbdHintBtn = $("#sc-kbd-hint");
+    if (kbdHintBtn) kbdHintBtn.onclick = () => openKbdHelpModal();
+    const kbdHelpClose = $("#kbd-help-close");
+    if (kbdHelpClose) kbdHelpClose.onclick = () => $("#kbd-help-modal")?.classList.add("hidden");
+    const kbdHelpModal = $("#kbd-help-modal");
+    if (kbdHelpModal) {
+      kbdHelpModal.onclick = (e) => {
+        if (e.target.id === "kbd-help-modal") kbdHelpModal.classList.add("hidden");
+      };
+    }
+    const kwInput = $("#kw-input");
+    if (kwInput) {
+      kwInput.addEventListener("beforeinput", (e) => {
+        // Swallow any duplicate native char event leaked from the opening body keydown
+        if (kwState.awaitingFirstKeydown && e.inputType === "insertText") {
+          kwState.awaitingFirstKeydown = false;
+          e.preventDefault();
+        }
+      });
+      kwInput.addEventListener("compositionstart", () => {
+        kwState.awaitingFirstKeydown = false;
+      });
+      kwInput.oninput = (e) => {
+        clearTimeout(kwState.timer);
+        kwState.timer = setTimeout(() => refreshKeyboardWizard(e.target.value), 80);
+      };
+      kwInput.onkeydown = (e) => {
+        // Any real keydown directly on #kw-input is a new user keystroke, never a leaked duplicate
+        kwState.awaitingFirstKeydown = false;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (kwState.items.length) {
+            kwState.activeIdx = (kwState.activeIdx + 1) % kwState.items.length;
+            renderKeyboardWizardList();
+          }
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (kwState.items.length) {
+            kwState.activeIdx = (kwState.activeIdx - 1 + kwState.items.length) % kwState.items.length;
+            renderKeyboardWizardList();
+          }
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          commitKeyboardWizardItem(kwState.activeIdx);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeKeyboardWizard();
+        }
+      };
+    }
+    document.addEventListener("pointerdown", (e) => {
+      if (kwState.open && !e.target.closest("#kbd-wizard")) closeKeyboardWizard();
+    });
 
     // Superchart Toolbar
     $("#sc-symbol-btn").onclick = () => openSearchModal("select");
@@ -1971,18 +4891,45 @@
       openSubPageTab("technicals", state.selectedCode);
     };
     $("#sc-fin-btn").onclick = () => openSubPageTab("financials", state.selectedCode, "overview");
-    $("#sc-alert-btn").onclick = () => openCustomAlertModal();
+    $("#sc-alert-btn").onclick = () => openAlertStudioTab(null);
 
     $("#sc-replay-btn").onclick = () => {
+      const docks = getEffectiveDocks();
+      const rpDockPos = ["bottom", "top", "left", "right"].find((p) => (docks[p] || []).includes("replay_console"));
+      if (rpDockPos && state.dockCollapsed[rpDockPos]) {
+        setDockCollapsed(rpDockPos, false);
+        pushToast("⏪ 已展开多视图回放控制台", "可自由切换回放视图、拖动进度条或发起多图同步剪断回放");
+        return;
+      }
       if (state.serverSnapshot?.mode === "replay") {
-        $("#sc-replay-strip").classList.toggle("hidden");
+        if (hasActiveReplayConsole()) {
+          startQuickMultiBarReplay();
+        } else {
+          $("#sc-replay-strip").classList.toggle("hidden");
+        }
       } else if (state.primaryChart) {
         // Activate bar-cut tool on chart
-        state.primaryChart.setTool("replay_cut");
+        allActiveCharts().forEach((c) => c.setTool("replay_cut"));
         $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "replay_cut"));
-        pushToast("K 线剪断模式", "请点击图上任意一根历史 K 线，即可从该位置逐根回放验证策略");
+        pushToast("✂️ 多图 K 线剪断模式", "请点击图上任意一根历史 K 线，当前视图内所有图表将同步从该位置逐根回放");
       }
     };
+
+    const btnShortlist = $("#sc-shortlist-btn");
+    if (btnShortlist) {
+      btnShortlist.onclick = () => {
+        applyShortlistPatch({ enabled: state.shortlist.enabled === false });
+      };
+    }
+    const ksfClose = $("#ksf-close-btn");
+    if (ksfClose) {
+      ksfClose.onclick = () => applyShortlistPatch({ enabled: false });
+    }
+    const ksfCfg = $("#ksf-cfg-btn");
+    if (ksfCfg) {
+      ksfCfg.onclick = () => openSettingsTab("shortlist");
+    }
+    initShortlistDrag();
 
     $("#sc-ask-ai-btn").onclick = () => {
       if (!state.primaryChart) return;
@@ -2041,64 +4988,106 @@
       if (state.primaryChart) state.primaryChart.resetAutoScale();
     };
 
-    // Replay Strip Controls
-    $("#rp-play-btn").onclick = async () => {
-      if (state.barCutMode && state.primaryChart) {
-        if (state.barCutTimer) {
-          clearInterval(state.barCutTimer);
-          state.barCutTimer = null;
+    // Replay Strip Controls (fallback bar when Replay Console dock is hidden)
+    $("#rp-play-btn").onclick = () => toggleReplayPlayPause();
+    $("#rp-step-btn").onclick = () => stepReplayForward();
+    $("#rp-exit-bar-btn").onclick = () => exitAllBarReplay(true);
+
+    const rpTrack = $("#sc-replay-strip .rp-track");
+    if (rpTrack) {
+      rpTrack.style.cursor = "pointer";
+      rpTrack.onclick = (e) => {
+        const rect = rpTrack.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        if (state.barCutMode && state.primaryChart) {
+          const idx = Math.floor(ratio * Math.max(1, state.primaryChart.fullCandles.length - 1));
+          state.primaryChart.setBarReplayCutIndex(idx);
+          syncAllSubChartsToPrimaryCut(true);
+          updateReplayStripUI();
         } else {
-          state.barCutTimer = setInterval(() => {
-            const more = state.primaryChart.stepBarReplay();
-            updateReplayStripUI();
-            if (!more) {
-              clearInterval(state.barCutTimer);
-              state.barCutTimer = null;
-              updateReplayStripUI();
-            }
-          }, 550);
+          apiPost("/api/control", { action: "seek_pct", pct: ratio * 100 }).then(() => reloadActiveIntradayCharts(true));
         }
-        updateReplayStripUI();
-      } else {
-        await apiPost("/api/control", { action: "toggle_pause" });
-      }
-    };
-
-    $("#rp-step-btn").onclick = () => {
-      if (state.barCutMode && state.primaryChart) {
-        state.primaryChart.stepBarReplay();
-        updateReplayStripUI();
-      }
-    };
-
-    $("#rp-exit-bar-btn").onclick = () => {
-      if (state.barCutTimer) {
-        clearInterval(state.barCutTimer);
-        state.barCutTimer = null;
-      }
-      state.barCutMode = false;
-      if (state.primaryChart) state.primaryChart.exitBarReplay();
-      updateReplayStripUI();
-    };
+      };
+    }
 
     $$(".rp-spd").forEach((b) => {
       b.onclick = () => apiPost("/api/control", { action: "set_speed", speed: Number(b.dataset.spd) });
     });
     $$(".rp-seek").forEach((b) => {
-      b.onclick = () => apiPost("/api/control", { action: "seek", time: b.dataset.seek });
+      b.onclick = () => apiPost("/api/control", { action: "seek", time: b.dataset.seek }).then(() => reloadActiveIntradayCharts(true));
     });
 
-    // Right Watchlist & Far-Right Rail
+    // Left/Right Watchlist Filter Controls & Far-Right Rail
     $("#btn-wl-add").onclick = () => openSearchModal("add_watchlist");
+    const wlFilterInp = $("#wl-filter-input");
+    if (wlFilterInp) {
+      wlFilterInp.oninput = (e) => {
+        state.wlFilter.text = e.target.value;
+        renderWatchlist(state.watchlistGroups);
+      };
+    }
+    const wlFltToggle = $("#btn-wl-filter-toggle");
+    if (wlFltToggle) {
+      wlFltToggle.onclick = () => {
+        state.wlFilterDrawerOpen = !state.wlFilterDrawerOpen;
+        $("#wl-filter-drawer")?.classList.toggle("hidden", !state.wlFilterDrawerOpen);
+        wlFltToggle.classList.toggle("active", state.wlFilterDrawerOpen || countActiveWlFilters() > 0);
+      };
+    }
+    $$("#wl-board-chips .wl-chip").forEach((ch) => {
+      ch.onclick = () => {
+        state.wlFilter.board = ch.dataset.board;
+        $$("#wl-board-chips .wl-chip").forEach((x) => x.classList.toggle("active", x === ch));
+        renderWatchlist(state.watchlistGroups);
+      };
+    });
+    const wlIndSel = $("#wl-flt-industry");
+    if (wlIndSel) {
+      wlIndSel.onchange = (e) => {
+        state.wlFilter.industry = e.target.value;
+        renderWatchlist(state.watchlistGroups);
+      };
+    }
+    const wlPctSel = $("#wl-flt-pct");
+    if (wlPctSel) {
+      wlPctSel.onchange = (e) => {
+        state.wlFilter.pct = e.target.value;
+        renderWatchlist(state.watchlistGroups);
+      };
+    }
+    const wlMetSel = $("#wl-flt-metric");
+    if (wlMetSel) {
+      wlMetSel.onchange = (e) => {
+        state.wlFilter.metric = e.target.value;
+        renderWatchlist(state.watchlistGroups);
+      };
+    }
+    const wlResetBtn = $("#btn-wl-filter-reset");
+    if (wlResetBtn) {
+      wlResetBtn.onclick = () => {
+        state.wlFilter = { text: "", board: "ALL", industry: "ALL", pct: "ALL", metric: "ALL", sortBy: "", sortDir: "desc" };
+        if (wlFilterInp) wlFilterInp.value = "";
+        if (wlIndSel) wlIndSel.value = "ALL";
+        if (wlPctSel) wlPctSel.value = "ALL";
+        if (wlMetSel) wlMetSel.value = "ALL";
+        $$("#wl-board-chips .wl-chip").forEach((x) => x.classList.toggle("active", x.dataset.board === "ALL"));
+        renderWatchlist(state.watchlistGroups);
+      };
+    }
+    // Unified Single-Position Rail Toggle Buttons (same button collapses & expands, zero coordinate jump)
+    $$("[data-dock-toggle]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        toggleDockCollapsed(btn.dataset.dockToggle);
+      };
+    });
+    initPeHoverPopover();
 
     $$("#right-rail .rail-icon[data-pane]").forEach((b) => {
       b.onclick = () => {
         const p = b.dataset.pane;
-        const rs = $("#right-sidebar");
-        if (state.activePane === p && !state.sidebarCollapsed) {
-          state.sidebarCollapsed = true;
-          rs.classList.add("collapsed");
-          b.classList.remove("active");
+        if (state.activePane === p && !state.dockCollapsed.right) {
+          setDockCollapsed("right", true);
           return;
         }
         switchInspectorPane(p);
@@ -2106,7 +5095,11 @@
     });
 
     $$("#right-rail .rail-icon[data-hub]").forEach((b) => {
-      b.onclick = () => openSubPageTab(b.dataset.hub);
+      b.onclick = () => {
+        if (b.dataset.hub === "view_editor") openViewEditorTab(null);
+        else if (b.dataset.hub === "alert_studio") openAlertStudioTab(null);
+        else openSubPageTab(b.dataset.hub);
+      };
     });
 
     // AI Drawer Controls
@@ -2123,6 +5116,8 @@
     };
 
     // Inspector Alerts & Memo
+    const btnInspStudio = $("#btn-insp-alert-studio");
+    if (btnInspStudio) btnInspStudio.onclick = () => openAlertStudioTab(null);
     $("#btn-insp-new-alert").onclick = () => openCustomAlertModal();
     $("#btn-insp-ack-all").onclick = async () => {
       await apiPost("/api/alerts/ack", {});
@@ -2151,20 +5146,106 @@
       }
     };
 
-    // Resizers
+    // 4-Edge Positional Resizers (ignoring clicks on centered positional collapse seam buttons)
+    const topRes = $("#top-h-resizer");
+    const topDock = $("#dock-top");
+    if (topRes && topDock) {
+      topRes.onmousedown = (e) => {
+        if (e.target.closest(".dock-seam-btn")) return;
+        e.preventDefault();
+        topRes.classList.add("dragging");
+        const startY = e.clientY;
+        const startH = topDock.clientHeight;
+        const onMove = (ev) => {
+          const nh = Math.max(30, Math.min(240, startH + (ev.clientY - startY)));
+          topDock.style.height = `${nh}px`;
+          state.dockSizes.top = nh;
+          resizeAllActiveChartsSoon();
+        };
+        const onUp = () => {
+          topRes.classList.remove("dragging");
+          savePrefs({ dockSizes: state.dockSizes });
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+
+    const botRes = $("#bottom-h-resizer");
+    const botDock = $("#dock-bottom");
+    if (botRes && botDock) {
+      botRes.onmousedown = (e) => {
+        if (e.target.closest(".dock-seam-btn")) return;
+        e.preventDefault();
+        botRes.classList.add("dragging");
+        const startY = e.clientY;
+        const startH = botDock.clientHeight;
+        const onMove = (ev) => {
+          const nh = Math.max(36, Math.min(280, startH - (ev.clientY - startY)));
+          botDock.style.height = `${nh}px`;
+          state.dockSizes.bottom = nh;
+          resizeAllActiveChartsSoon();
+        };
+        const onUp = () => {
+          botRes.classList.remove("dragging");
+          savePrefs({ dockSizes: state.dockSizes });
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+
+    // Left Dock Vertical Resizer
+    const leftRes = $("#left-v-resizer");
+    const lSide = $("#left-sidebar");
+    if (leftRes && lSide) {
+      leftRes.onmousedown = (e) => {
+        if (e.target.closest(".dock-seam-btn")) return;
+        e.preventDefault();
+        leftRes.classList.add("dragging");
+        const startX = e.clientX;
+        const startW = lSide.clientWidth;
+        const onMove = (ev) => {
+          const nw = Math.max(220, Math.min(520, startW + (ev.clientX - startX)));
+          lSide.style.width = `${nw}px`;
+          state.leftWidth = nw;
+          state.dockSizes.left = nw;
+          resizeAllActiveChartsSoon();
+        };
+        const onUp = () => {
+          leftRes.classList.remove("dragging");
+          savePrefs({ leftWidth: state.leftWidth, dockSizes: state.dockSizes });
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
+    }
+
+    // Right Dock Vertical Resizer
     const vRes = $("#sidebar-v-resizer");
     const rSide = $("#right-sidebar");
     vRes.onmousedown = (e) => {
+      if (e.target.closest(".dock-seam-btn")) return;
       e.preventDefault();
       vRes.classList.add("dragging");
       const startX = e.clientX;
       const startW = rSide.clientWidth;
       const onMove = (ev) => {
-        const nw = Math.max(260, Math.min(520, startW - (ev.clientX - startX)));
+        const nw = Math.max(280, Math.min(540, startW - (ev.clientX - startX)));
         rSide.style.width = `${nw}px`;
+        state.rightWidth = nw;
+        state.dockSizes.right = nw;
+        resizeAllActiveChartsSoon();
       };
       const onUp = () => {
         vRes.classList.remove("dragging");
+        savePrefs({ rightWidth: state.rightWidth, rightWidthV2: state.rightWidth, dockSizes: state.dockSizes });
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
       };
@@ -2173,25 +5254,26 @@
     };
 
     const hRes = $("#wl-h-resizer");
-    const wlSec = $("#wl-section");
-    hRes.onmousedown = (e) => {
-      e.preventDefault();
-      hRes.classList.add("dragging");
-      const startY = e.clientY;
-      const startH = wlSec.clientHeight;
-      const onMove = (ev) => {
-        const nh = Math.max(130, Math.min(rSide.clientHeight - 190, startH + (ev.clientY - startY)));
-        wlSec.style.height = `${nh}px`;
-        wlSec.style.flex = "none";
+    const rightDock = $("#right-wl-dock");
+    if (hRes && rightDock) {
+      hRes.onmousedown = (e) => {
+        e.preventDefault();
+        hRes.classList.add("dragging");
+        const startY = e.clientY;
+        const startH = rightDock.clientHeight;
+        const onMove = (ev) => {
+          const nh = Math.max(130, Math.min(rSide.clientHeight - 190, startH + (ev.clientY - startY)));
+          rightDock.style.height = `${nh}px`;
+        };
+        const onUp = () => {
+          hRes.classList.remove("dragging");
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
       };
-      const onUp = () => {
-        hRes.classList.remove("dragging");
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-      };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    };
+    }
 
     // Modals
     $("#sym-search-close").onclick = () => $("#search-modal").classList.add("hidden");
@@ -2212,6 +5294,13 @@
     });
 
     $("#ca-preset").onchange = renderAlertModalFields;
+    const btnCaStudio = $("#ca-open-studio");
+    if (btnCaStudio) {
+      btnCaStudio.onclick = () => {
+        $("#custom-alert-modal").classList.add("hidden");
+        openAlertStudioTab(null);
+      };
+    }
     $("#ca-close").onclick = () => $("#custom-alert-modal").classList.add("hidden");
     $("#ca-cancel").onclick = () => $("#custom-alert-modal").classList.add("hidden");
     $("#ca-save").onclick = saveCustomAlertRule;
@@ -2379,30 +5468,137 @@
       pushToast("路由策略已保存", "共享 ChatGPT OAuth 号池与备用模型路由规则已即时生效");
     };
 
-    // Global Keyboard Shortcuts
+    // Global Keyboard Flow + Cross-Monitor Pointer-Aware Routing
     window.addEventListener("keydown", (e) => {
       const tag = (e.target?.tagName || "").toUpperCase();
       const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-      if (e.key === "Escape") {
-        closeAllPopovers();
-        $("#search-modal").classList.add("hidden");
-        $("#custom-alert-modal").classList.add("hidden");
-        closeOAuthPoolModal();
-        if (state.primaryChart) {
-          state.primaryChart.setTool("crosshair");
-          $$("#sc-draw-rail .draw-btn[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === "crosshair"));
-        }
+      if (inInput && e.key !== "Escape") return;
+
+      const keySpec = {
+        key: e.key,
+        code: e.code,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+      };
+
+      // Cross-display routing: if user's pointer is currently over another split-screen window,
+      // route the keyboard flow directly to that display's chart!
+      const remoteTarget =
+        state.keyboard.multiScreenRoute !== false &&
+        !msState.isMouseInside &&
+        msState.activeWindowId &&
+        msState.activeWindowId !== msState.windowId &&
+        msState.peers.has(msState.activeWindowId) &&
+        Date.now() - msState.activeTs < 20000
+          ? msState.activeWindowId
+          : null;
+
+      const isRoutableKey =
+        ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", "F5", "F8", "F10", "+", "=", "-", " ", "Escape"].includes(e.key) ||
+        (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9a-zA-Z]$/.test(e.key));
+
+      if (remoteTarget && isRoutableKey && msState.channel) {
+        e.preventDefault();
+        msState.channel.postMessage({
+          type: "ROUTE_KEY",
+          windowId: msState.windowId,
+          targetWindowId: remoteTarget,
+          keyEvent: keySpec,
+        });
         return;
       }
-      if (inInput) return;
-      if (e.key === "/") {
-        e.preventDefault();
-        openSearchModal("select");
-      } else if (e.altKey && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        openCustomAlertModal();
-      }
+
+      const handled = executeKeyboardFlow(keySpec, false);
+      if (handled) e.preventDefault();
     });
+  }
+
+  function initPeHoverPopover() {
+    const pop = $("#qt-pe-popover");
+    if (!pop || pop.__bound) return;
+    pop.__bound = true;
+    let hideTimer = null;
+
+    const showFor = (el) => {
+      if (!el) return;
+      clearTimeout(hideTimer);
+      const dyn = el.dataset.peDyn || "--";
+      const sta = el.dataset.peStatic || "--";
+      const ttm = el.dataset.peTtm || "--";
+      const nm = el.dataset.peName || "";
+      pop.innerHTML = `
+        <div class="pe-pop-hdr">
+          <span>市盈率 (PE)</span>
+          ${nm ? `<span class="muted">${esc(nm)}</span>` : ""}
+        </div>
+        <div class="pe-pop-rows num">
+          <div class="pe-pop-row">
+            <div><span class="pe-pop-lbl">动态 PE (动)</span><span class="pe-pop-sub">最新报告期年化</span></div>
+            <b class="pe-pop-val">${esc(dyn)}</b>
+          </div>
+          <div class="pe-pop-row">
+            <div><span class="pe-pop-lbl">静态 PE (静)</span><span class="pe-pop-sub">上年度归母净利润</span></div>
+            <b class="pe-pop-val">${esc(sta)}</b>
+          </div>
+          <div class="pe-pop-row">
+            <div><span class="pe-pop-lbl">滚动 PE (TTM)</span><span class="pe-pop-sub">近四季度滚动利润</span></div>
+            <b class="pe-pop-val accent">${esc(ttm)}</b>
+          </div>
+        </div>
+      `;
+      pop.classList.remove("hidden");
+      const r = el.getBoundingClientRect();
+      const pw = pop.offsetWidth || 226;
+      const ph = pop.offsetHeight || 132;
+      let left = r.left - pw - 10;
+      if (left < 10) left = r.right + 10;
+      if (left + pw > window.innerWidth - 10) left = Math.max(10, window.innerWidth - pw - 10);
+      let top = r.top - 8;
+      if (top + ph > window.innerHeight - 10) top = Math.max(10, window.innerHeight - ph - 10);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    };
+
+    const scheduleHide = () => {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => pop.classList.add("hidden"), 90);
+    };
+
+    document.addEventListener("mouseover", (e) => {
+      const trig = e.target?.closest?.(".pe-hover-trigger");
+      if (trig) showFor(trig);
+    });
+    document.addEventListener("mouseout", (e) => {
+      const trig = e.target?.closest?.(".pe-hover-trigger");
+      if (!trig) return;
+      const to = e.relatedTarget;
+      if (to && (trig.contains(to) || pop.contains(to))) return;
+      scheduleHide();
+    });
+    document.addEventListener("focusin", (e) => {
+      const trig = e.target?.closest?.(".pe-hover-trigger");
+      if (trig) showFor(trig);
+    });
+    document.addEventListener("focusout", (e) => {
+      const trig = e.target?.closest?.(".pe-hover-trigger");
+      if (trig) scheduleHide();
+    });
+    pop.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    pop.addEventListener("mouseleave", scheduleHide);
+    const forceHide = () => {
+      clearTimeout(hideTimer);
+      pop.classList.add("hidden");
+    };
+    document.addEventListener("mousedown", (e) => {
+      if (!e.target?.closest?.("#qt-pe-popover") && !e.target?.closest?.(".pe-hover-trigger")) forceHide();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") forceHide();
+    });
+    window.addEventListener("scroll", forceHide, true);
+    window.addEventListener("blur", forceHide);
   }
 
   /* ========================================================================
@@ -2411,25 +5607,44 @@
   async function boot() {
     const qs = new URLSearchParams(window.location.search);
     if (qs.get("code")) state.selectedCode = qs.get("code").toUpperCase();
+    if (qs.get("theme") === "light" || qs.get("theme") === "dark") state.themeMode = qs.get("theme");
     if (qs.get("skin") && window.CHART_SKINS?.[qs.get("skin")]) state.skinId = qs.get("skin");
-    if (qs.get("layout") && LAYOUT_META[qs.get("layout")]) {
+    state.tabs[0].code = state.selectedCode;
+    if (qs.get("tf")) state.tabs[0].tf = qs.get("tf");
+    if (qs.get("view")) {
+      const vid = qs.get("view");
+      if (getAllViews().some((v) => v.id === vid)) {
+        state.activeViewId = vid;
+        state.tabs[0].layout = `view:${vid}`;
+      }
+    } else if (qs.get("layout") && LAYOUT_META[qs.get("layout")]) {
       state.tabs[0].layout = qs.get("layout");
-      state.tabs[0].code = state.selectedCode;
     }
     if (qs.get("tab")) {
       const tp = qs.get("tab");
       if (tp === "newtab") {
         state.activeTabId = "tab_2";
+        if (qs.get("sub")) {
+          const t2 = state.tabs.find((t) => t.id === "tab_2");
+          if (t2) t2.subTab = qs.get("sub");
+        }
       } else if (tp !== "superchart") {
-        const t3 = { id: "tab_url", type: tp, code: state.selectedCode, subTab: qs.get("sub") || "overview" };
+        const t3 = { id: "tab_url", type: tp, code: state.selectedCode, subTab: qs.get("sub") || (tp === "settings" ? "all" : "overview") };
         state.tabs.push(t3);
         state.activeTabId = "tab_url";
       }
     }
 
+    initMultiScreenCoordinator(qs);
+    applyThemeMode(state.themeMode, { keepSkin: Boolean(qs.get("skin")) });
+    applyDensityUI();
     applyPolarityUI();
+    applyPositionalDocks();
+    applyShortlistWindowUI();
     buildStaticMenus();
+    renderCustomViewsPopover();
     bindEvents();
+    switchInspectorPane(state.activePane);
 
     try {
       const initSnap = await apiGet(`/api/state?code=${encodeURIComponent(state.selectedCode)}`);

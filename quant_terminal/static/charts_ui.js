@@ -13,6 +13,7 @@
   "use strict";
 
   const tipEl = () => document.getElementById("qt-tooltip");
+  const isLightTheme = () => document.body.classList.contains("tv-light");
 
   function showTip(ev, html) {
     const el = tipEl();
@@ -114,18 +115,21 @@
     // Needle drawn pointing straight up (12 o'clock) and rotated via CSS spring from -78deg to score*78deg
     const targetRotDeg = score * 78;
     const needleTipY = cy - (r - 12);
+    const light = isLightTheme();
     const lblColor =
-      label.includes("买") ? "#3b82f6" : label.includes("卖") ? "#f23645" : "#e2e8f0";
+      label.includes("买") ? "#2563eb" : label.includes("卖") ? "#f23645" : light ? "#1e293b" : "#e2e8f0";
+    const needleCol = light ? "#1e293b" : "#e2e8f0";
+    const hubCol = light ? "#475569" : "#d1d4dc";
 
     container.innerHTML = `
       <div style="display:flex;flex-direction:column;align-items:center;">
         <svg width="${size}" height="${Math.round(size * 0.63)}" viewBox="0 0 ${size} ${Math.round(size * 0.63)}">
           ${paths}
           <g class="qt-gauge-needle-g" style="transform-origin:${cx}px ${cy}px;transform:rotate(-78deg);transition:transform 0.82s cubic-bezier(0.22, 1, 0.36, 1);">
-            <line x1="${cx}" y1="${cy}" x2="${cx}" y2="${needleTipY.toFixed(1)}" stroke="#e2e8f0" stroke-width="3.2" stroke-linecap="round"/>
+            <line x1="${cx}" y1="${cy}" x2="${cx}" y2="${needleTipY.toFixed(1)}" stroke="${needleCol}" stroke-width="3.2" stroke-linecap="round"/>
             <circle cx="${cx}" cy="${needleTipY.toFixed(1)}" r="2.2" fill="${lblColor}"/>
           </g>
-          <circle cx="${cx}" cy="${cy}" r="5" fill="#d1d4dc"/>
+          <circle cx="${cx}" cy="${cy}" r="5" fill="${hubCol}"/>
         </svg>
         ${subTitle ? `<div class="muted" style="font-size:12px;margin-top:-2px;">${subTitle}</div>` : ""}
         <div style="font-size:${opts.compact ? 17 : 20}px;font-weight:700;color:${lblColor};margin-top:2px;transition:color 0.3s ease;">${label}</div>
@@ -169,14 +173,18 @@
       })
       .join("");
 
+    const light = isLightTheme();
+    const ringTrack = light ? "#e2e8f0" : "#222633";
+    const centerTxtCol = opts.centerColor || (light ? "#0f172a" : "#fff");
+
     container.innerHTML = `
       <div style="position:relative;width:${size}px;height:${size}px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">
         <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#222633" stroke-width="${strokeW}"/>
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${ringTrack}" stroke-width="${strokeW}"/>
           ${circles}
         </svg>
         <div style="position:absolute;text-align:center;pointer-events:none;animation:qtFadeUp 0.35s cubic-bezier(0.16,1,0.3,1) both;">
-          <div class="num" style="font-size:${opts.centerSize || 15}px;font-weight:700;color:${opts.centerColor || "#fff"};">${opts.centerText || ""}</div>
+          <div class="num" style="font-size:${opts.centerSize || 15}px;font-weight:700;color:${centerTxtCol};">${opts.centerText || ""}</div>
           ${opts.centerSub ? `<div class="muted" style="font-size:10.5px;">${opts.centerSub}</div>` : ""}
         </div>
       </div>
@@ -357,10 +365,18 @@
     const colW = cw / periods.length;
     const patId = `hatch_${Math.random().toString(36).slice(2, 8)}`;
 
+    const light = isLightTheme();
+    const hatchStroke = light ? "rgba(15,23,42,0.08)" : "rgba(255,255,255,0.08)";
+    const fcBg = light ? "#f1f5f9" : "#181c26";
+    const fcBorder = light ? "#cbd5e1" : "#2d3345";
+    const fcTxt = light ? "#334155" : "#cbd5e1";
+    const gridStroke = light ? "#e2e8f0" : "#191d28";
+    const zeroStroke = light ? "#94a3b8" : "#353c4f";
+
     let defs = `
       <defs>
         <pattern id="${patId}" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
-          <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+          <line x1="0" y1="0" x2="0" y2="8" stroke="${hatchStroke}" stroke-width="2"/>
         </pattern>
       </defs>
     `;
@@ -371,8 +387,8 @@
       const fw = (periods.length - cfg.forecastFromIdx) * colW;
       forecastSvg = `
         <rect x="${fx.toFixed(1)}" y="${pad.t}" width="${fw.toFixed(1)}" height="${ch}" fill="url(#${patId})"/>
-        <rect x="${(fx + fw / 2 - 18).toFixed(1)}" y="${pad.t + ch - 24}" width="36" height="18" rx="4" fill="#181c26" stroke="#2d3345"/>
-        <text x="${(fx + fw / 2).toFixed(1)}" y="${pad.t + ch - 11}" text-anchor="middle" fill="#cbd5e1" font-size="10">预测</text>
+        <rect x="${(fx + fw / 2 - 18).toFixed(1)}" y="${pad.t + ch - 24}" width="36" height="18" rx="4" fill="${fcBg}" stroke="${fcBorder}"/>
+        <text x="${(fx + fw / 2).toFixed(1)}" y="${pad.t + ch - 11}" text-anchor="middle" fill="${fcTxt}" font-size="10">预测</text>
       `;
     }
 
@@ -381,11 +397,11 @@
       const gv = minV + ((4 - g) / 4) * span;
       const gy = yPx(gv);
       const unitTxt = cfg.unit === "" ? gv.toFixed(2) : `${gv.toFixed(gv >= 100 ? 0 : 1)}${cfg.unit ?? "亿"}`;
-      gridSvg += `<line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${W - pad.r}" y2="${gy.toFixed(1)}" stroke="#191d28" stroke-width="1"/>
+      gridSvg += `<line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${W - pad.r}" y2="${gy.toFixed(1)}" stroke="${gridStroke}" stroke-width="1"/>
                   <text x="${W - pad.r + 6}" y="${(gy + 3.5).toFixed(1)}" fill="#7c8191" font-size="10.5" class="num">${unitTxt}</text>`;
     }
     if (minV < 0) {
-      gridSvg += `<line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${W - pad.r}" y2="${yZero.toFixed(1)}" stroke="#353c4f" stroke-width="1"/>`;
+      gridSvg += `<line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${W - pad.r}" y2="${yZero.toFixed(1)}" stroke="${zeroStroke}" stroke-width="1"/>`;
     }
 
     let barsSvg = "";

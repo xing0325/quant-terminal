@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .engine import MarketDataEngine
+from .ocr_service import recognize_portfolio_screenshot
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -270,6 +271,10 @@ button:hover{background:#1e53e5;}
             self._send_json({"rules": eng.custom_alerts.list_rules()})
             return
 
+        if path == "/api/alert-targets":
+            self._send_json(eng.get_alert_targets_catalog())
+            return
+
         if path == "/api/ai/pool":
             self._send_json(eng.oauth_pool.pool_summary())
             return
@@ -332,6 +337,14 @@ button:hover{background:#1e53e5;}
                 eng.seek(str(body.get("time", "09:30:00")))
                 self._send_json({"ok": True})
                 return
+            if action == "seek_pct":
+                eng.seek_pct(float(body.get("pct", 0.0)))
+                self._send_json({"ok": True})
+                return
+            if action == "step":
+                eng.step_replay(int(body.get("frames", 5)))
+                self._send_json({"ok": True, "paused": eng.is_paused})
+                return
             if action == "select":
                 eng.select_symbol(str(body.get("code", "")))
                 self._send_json({"ok": True, "selected_code": eng.selected_code})
@@ -356,6 +369,31 @@ button:hover{background:#1e53e5;}
 
         if path == "/api/portfolio":
             act = str(body.get("action", "upsert"))
+            if act == "batch_sync":
+                items = body.get("items") if isinstance(body.get("items"), list) else []
+                sync_mode = "replace" if str(body.get("mode", "merge")) == "replace" else "merge"
+                normalized = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    c = str(it.get("code") or "").strip().upper()
+                    if not c:
+                        continue
+                    sh = float(it.get("shares") or 0.0)
+                    cost = float(it.get("avg_cost") or 0.0)
+                    if sh <= 0:
+                        continue
+                    nm = str(it.get("name") or eng.names.get(c, c))
+                    normalized.append({
+                        "code": c,
+                        "name": nm,
+                        "shares": sh,
+                        "avg_cost": cost,
+                        "note": str(it.get("note") or "截图识别同步"),
+                    })
+                stats = eng.store.sync_portfolio_positions(normalized, mode=sync_mode)
+                self._send_json({"ok": True, "stats": stats, "portfolio": eng.get_portfolio_summary()})
+                return
             code = str(body.get("code", "")).strip().upper()
             if not code:
                 self._send_json({"ok": False, "error": "Missing code"}, status=400)
@@ -369,6 +407,26 @@ button:hover{background:#1e53e5;}
                 note = str(body.get("note", ""))
                 eng.store.upsert_position(code, nm, sh, cost, note)
             self._send_json({"ok": True, "portfolio": eng.get_portfolio_summary()})
+            return
+
+        if path == "/api/portfolio/import-screenshot":
+            img_data = str(body.get("image_data") or "").strip()
+            engine_pref = str(body.get("engine") or "auto").strip().lower()
+            if not img_data:
+                self._send_json({"ok": False, "error": "请上传或粘贴持仓截图"}, status=400)
+                return
+            try:
+                res = recognize_portfolio_screenshot(
+                    img_data,
+                    universe_map=eng.universe_map,
+                    names_map=eng.names,
+                    existing_positions=eng.store.load_portfolio(),
+                    llm_assistant=eng.llm,
+                    engine_pref=engine_pref,
+                )
+                self._send_json({"ok": True, **res})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, status=400)
             return
 
         if path == "/api/backtest":
@@ -390,15 +448,32 @@ button:hover{background:#1e53e5;}
             try:
                 code = str(body.get("code") or eng.selected_code).strip().upper()
                 rule = eng.custom_alerts.upsert(body, default_name=eng.names.get(code, code))
-                self._send_json({"ok": True, "rule": rule})
+                self._send_json({"ok": True, "rule": rule, "rules": eng.custom_alerts.list_rules()})
             except ValueError as e:
+                self._send_json({"ok": False, "error": str(e)}, status=400)
+            return
+
+        if path == "/api/custom-alerts/toggle":
+            rid = int(body.get("id") or 0)
+            enabled = bool(body.get("enabled", True))
+            updated = eng.custom_alerts.toggle_enabled(rid, enabled)
+            self._send_json({"ok": updated is not None, "rule": updated, "rules": eng.custom_alerts.list_rules()})
+            return
+
+        if path == "/api/custom-alerts/test":
+            try:
+                spec = body.get("spec")
+                clk = str(body.get("clock") or "")
+                res = eng.test_custom_alert_spec(spec, clock_override=clk)
+                self._send_json({"ok": True, "result": res})
+            except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             return
 
         if path == "/api/custom-alerts/delete":
             rid = int(body.get("id") or 0)
             ok = eng.custom_alerts.delete(rid)
-            self._send_json({"ok": ok})
+            self._send_json({"ok": ok, "rules": eng.custom_alerts.list_rules()})
             return
 
         if path == "/api/notes":

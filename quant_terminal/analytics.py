@@ -59,6 +59,10 @@ class SymbolState:
     intraday_curve: list[dict[str, Any]] = field(default_factory=list)
     vol_window: deque[float] = field(default_factory=lambda: deque(maxlen=40))
     bars_1m: list[Bar1m] = field(default_factory=list)
+    outer_vol: float = 0.0
+    inner_vol: float = 0.0
+    recent_trades: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=48))
+    price_volume: dict[float, list[float]] = field(default_factory=dict)  # price -> [total_vol, buy_vol, sell_vol]
     # Historical daily bars (< current trade_date) for live dynamic MA5 / BOLL
     hist_daily: list[dict[str, Any]] = field(default_factory=list)
     daily_tech: dict[str, Any] = field(default_factory=dict)
@@ -92,6 +96,11 @@ class SymbolState:
                     "spread": 0.0,
                     "bids": [],
                     "asks": [],
+                    "outer_vol": 0.0,
+                    "inner_vol": 0.0,
+                    "recent_trades": [],
+                    "minute_trades": [],
+                    "price_bins": [],
                     "ts": b["time"],
                     "time": "--:--:--",
                     "tick_count": 0,
@@ -109,6 +118,25 @@ class SymbolState:
         d["tech"] = self.daily_tech
         d["industry"] = (fundamental or {}).get("industry", "--")
         d["has_note"] = bool((note or {}).get("note"))
+        d["outer_vol"] = round(self.outer_vol, 0)
+        d["inner_vol"] = round(self.inner_vol, 0)
+        d["recent_trades"] = list(self.recent_trades)[:32]
+        d["minute_trades"] = [
+            {
+                "time": b.minute.split(" ")[-1] if " " in b.minute else b.minute,
+                "price": round(b.close, 3),
+                "volume": round(b.volume, 0),
+                "ticks": b.ticks,
+                "side": "B" if b.close >= b.open else "S",
+            }
+            for b in reversed(self.bars_1m[-16:])
+        ]
+        pv_sorted = sorted(self.price_volume.items(), key=lambda kv: kv[1][0], reverse=True)[:12]
+        pv_sorted.sort(key=lambda kv: kv[0], reverse=True)
+        d["price_bins"] = [
+            {"price": p, "volume": round(v[0], 0), "buy_vol": round(v[1], 0), "sell_vol": round(v[2], 0)}
+            for p, v in pv_sorted
+        ]
         return d
 
 
@@ -145,6 +173,10 @@ class MarketAnalytics:
             st.intraday_curve.clear()
             st.vol_window.clear()
             st.bars_1m.clear()
+            st.outer_vol = 0.0
+            st.inner_vol = 0.0
+            st.recent_trades.clear()
+            st.price_volume.clear()
             st.prev_above_ma5 = None
             st.last_alert_ts.clear()
         self.alerts.clear()
@@ -252,20 +284,53 @@ class MarketAnalytics:
             tech["is_vol_surge"] = live_vr >= 1.6
             st.daily_tech = tech
 
-        # Trade tape
+        # Trade tape & outer/inner volume & price-volume profile
         if tick.delta_vol > 0:
-            self.trade_tape.appendleft(
-                {
-                    "time": tick.time_str,
-                    "code": tick.code,
-                    "name": tick.name,
-                    "price": tick.latest,
-                    "change_pct": round(tick.change_pct, 2),
-                    "delta_vol": tick.delta_vol,
-                    "delta_amt": tick.delta_amt,
-                    "side": tick.trade_side_label,
-                }
-            )
+            side = tick.trade_side_label
+            if side == "-":
+                if prev is not None and tick.latest > prev.latest:
+                    side = "B"
+                elif prev is not None and tick.latest < prev.latest:
+                    side = "S"
+                elif tick.asks and tick.latest >= tick.asks[0].price > 0:
+                    side = "B"
+                elif tick.bids and tick.latest <= tick.bids[0].price and tick.bids[0].price > 0:
+                    side = "S"
+
+            if side == "B":
+                st.outer_vol += tick.delta_vol
+            elif side == "S":
+                st.inner_vol += tick.delta_vol
+            else:
+                st.outer_vol += tick.delta_vol * 0.5
+                st.inner_vol += tick.delta_vol * 0.5
+
+            px_key = round(tick.latest, 2)
+            bucket = st.price_volume.get(px_key)
+            if bucket is None:
+                bucket = [0.0, 0.0, 0.0]
+                st.price_volume[px_key] = bucket
+            bucket[0] += tick.delta_vol
+            if side == "B":
+                bucket[1] += tick.delta_vol
+            elif side == "S":
+                bucket[2] += tick.delta_vol
+            else:
+                bucket[1] += tick.delta_vol * 0.5
+                bucket[2] += tick.delta_vol * 0.5
+
+            trade_entry = {
+                "time": tick.time_str,
+                "code": tick.code,
+                "name": tick.name,
+                "price": tick.latest,
+                "change_pct": round(tick.change_pct, 2),
+                "delta_vol": tick.delta_vol,
+                "delta_amt": tick.delta_amt,
+                "side": side,
+            }
+            st.recent_trades.appendleft(trade_entry)
+            self.trade_tape.appendleft(trade_entry)
 
         new_alerts: list[AlertRecord] = []
         if emit_alerts:

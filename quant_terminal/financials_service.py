@@ -912,13 +912,33 @@ def build_financial_pack(
         "div_yield": _make_drill("股息收益率 (TTM)", "%", years, div_yield_series),
     }
 
+    # PE multi-caliber metrics: TTM / Static (LYR) / Dynamic (Forward/Annualized)
+    pe_static = float(funda.get("pe_static") or 0.0)
+    if pe_static <= 0 and ni_yr[-2] > 0:
+        pe_static = round(cap_yi / max(ni_yr[-2], 0.01), 2)
+    elif pe_static <= 0:
+        pe_static = round(pe_ttm * 1.07, 2)
+
+    pe_dynamic = float(funda.get("pe_dynamic") or 0.0)
+    if pe_dynamic <= 0:
+        ann_ni = max(0.01, net_inc_ttm * (1.0 + max(-0.25, min(0.45, growth_base))))
+        pe_dynamic = round(cap_yi / ann_ni, 2)
+
     # --- Overview Composite (概览: 045452..045528) ---
     overview = {
         "key_facts": {
             "market_cap_yi": round(cap_yi, 2),
+            "float_cap_yi": round(cap_yi * float_pct / 100.0, 2),
             "div_yield_ttm": round(div_yield_ttm, 2),
+            "dps_ttm": dps_ttm,
             "pe_ttm": round(pe_ttm, 2),
+            "pe_static": round(pe_static, 2),
+            "pe_dynamic": round(pe_dynamic, 2),
+            "pb_mrq": round(pb_mrq, 2),
+            "roe_ttm": round(roe_ttm, 2),
+            "bps_mrq": bps_mrq,
             "basic_eps_ttm": eps_ttm,
+            "net_margin": round(net_margin, 2),
             "founded": prof.get("founded") or str(1996 + (s % 22)),
             "employees": emp_base,
             "ceo": prof.get("ceo") or "董事会管理团队",
@@ -945,6 +965,8 @@ def build_financial_pack(
             "net_income_yi": net_inc_ttm,
             "revenue_yi": rev_ttm,
             "pe_ttm": round(pe_ttm, 2),
+            "pe_static": round(pe_static, 2),
+            "pe_dynamic": round(pe_dynamic, 2),
             "ps_ttm": round(ps_ttm, 2),
             "pb_mrq": round(pb_mrq, 2),
             "annual": {"periods": years, "pe": pe_hist, "ps": ps_hist},
